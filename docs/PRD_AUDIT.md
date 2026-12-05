@@ -27,7 +27,7 @@ However, the audit identified **14 contradictions, ambiguities, and missing spec
   1. Allow email/password users with `email_verified = false` to complete `POST /v1/auth/sync`, complete the 4-step onboarding wizard, browse, save, track, and create reminders (`User` auth level), matching §15.4 and §14.2.
   2. Enforce `require_verified` (`email_verified == true`) strictly on: email notification delivery, `POST /v1/opportunities/{id}/report`, and (in P1) `POST /v1/opportunity-submissions`.
   3. Show a persistent non-blocking banner in the app when `email_verified == false` with **"Resend verification email"** and **"I've verified — refresh"** (which calls `user.reload()`, `user.getIdToken(true)`, and `POST /v1/auth/sync`).
-  4. Make `user_profiles.full_name` nullable (`TEXT NULL` with `CHECK (full_name IS NULL OR char_length(full_name) BETWEEN 1 AND 120)`) and initialize the `user_profiles` row automatically inside `POST /v1/auth/sync` (pre-populating `full_name` from the Firebase `name` claim when available, e.g., Google Sign-In). `onboarding_completed_at` is set when all 5 required fields (`full_name`, `degree`, `branch`, `current_year`, `graduation_year`) are populated.
+  4. Make `user_profiles.full_name` nullable (`TEXT NULL` with `CHECK (full_name IS NULL OR char_length(full_name) BETWEEN 1 AND 120)`) and initialize the `user_profiles` row automatically inside `POST /v1/auth/sync` (pre-populating `full_name` from the Firebase `name` claim when available, e.g., Google Sign-In). `onboarding_completed_at` is set when all 6 required fields (`full_name`, `college`, `degree`, `branch`, `current_year`, `graduation_year`) are populated.
 
 ---
 

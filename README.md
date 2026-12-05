@@ -196,6 +196,7 @@ Example response excerpt:
 {
   "user_id": "00000000-0000-0000-0000-000000000001",
   "full_name": "Aarav Sharma",
+  "college": "NIT Surathkal",
   "degree": "btech",
   "branch": "cse",
   "current_year": 3,
@@ -203,7 +204,7 @@ Example response excerpt:
   "onboarding_completed": true,
   "onboarding_status": {
     "is_complete": true,
-    "completed_required_fields": ["full_name", "degree", "branch", "current_year", "graduation_year"],
+    "completed_required_fields": ["full_name", "college", "degree", "branch", "current_year", "graduation_year"],
     "missing_required_fields": [],
     "completion_percentage": 100
   }
