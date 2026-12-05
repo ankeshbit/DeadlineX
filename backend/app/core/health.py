@@ -12,6 +12,7 @@ from sqlalchemy.engine import Engine
 
 from app.core.config import Settings, get_settings
 from app.core.db import create_db_engine, get_app_db_engine
+from app.core.security import allow_public
 
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["health"])
@@ -89,7 +90,12 @@ def get_redis_checker() -> Callable[[Settings], bool]:
     return check_redis
 
 
-@router.get("/healthz", response_model=HealthResponse, status_code=status.HTTP_200_OK)
+@router.get(
+    "/healthz",
+    response_model=HealthResponse,
+    status_code=status.HTTP_200_OK,
+    dependencies=[Depends(allow_public)],
+)
 def healthz(settings: Annotated[Settings, Depends(get_settings)]) -> HealthResponse:
     """Liveness probe: confirms the API process is responsive without external I/O."""
     return HealthResponse(
@@ -99,7 +105,11 @@ def healthz(settings: Annotated[Settings, Depends(get_settings)]) -> HealthRespo
     )
 
 
-@router.get("/readyz", response_model=ReadinessResponse)
+@router.get(
+    "/readyz",
+    response_model=ReadinessResponse,
+    dependencies=[Depends(allow_public)],
+)
 def readyz(
     response: Response,
     settings: Annotated[Settings, Depends(get_settings)],

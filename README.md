@@ -113,6 +113,52 @@ npm run build
 
 ---
 
+## Authentication & Firebase Auth Emulator (P1-03)
+
+DeadlineX uses **Firebase Authentication** purely for identity (`firebase_uid`) and **PostgreSQL** (`users.role`, `users.status`, `user_profiles`) as the authoritative store for user records, roles, and profiles.
+
+### Environment Variables
+
+| Variable | Local / Emulator Default | Production |
+|---|---|---|
+| `FIREBASE_PROJECT_ID` | `deadlinex-local` | Your Firebase project ID |
+| `FIREBASE_AUTH_EMULATOR_HOST` | `localhost:9099` (`firebase-emulator:9099` inside Docker) | *Unset / empty* |
+| `FIREBASE_SERVICE_ACCOUNT_BASE64` | *Unset / empty* | Base64-encoded Firebase Admin service account JSON |
+
+### Email Verification Policy (DEC-001)
+
+- **Unverified accounts (`email_verified = false`)** may call `POST /v1/auth/sync`, `GET /v1/me`, and complete onboarding/browsing/saving/tracking.
+- **Verified email (`require_verified`)** is enforced on email delivery, listing reports, and future user submissions (`403 email_not_verified`).
+- Google sign-in users are never assumed verified unless the verified Firebase token reports `email_verified: true`.
+
+### Testing Authenticated Endpoints Locally (PowerShell)
+
+With Docker Compose running (`firebase-emulator` on `localhost:9099` and `backend` on `localhost:8000`):
+
+```powershell
+# 1. Create a test user in the Firebase Auth Emulator and obtain an ID token
+$body = @{ email = "student@example.edu.in"; password = "StrongPassword123!"; displayName = "Aarav"; returnSecureToken = $true } | ConvertTo-Json
+$auth = Invoke-RestMethod -Method Post -Uri "http://localhost:9099/identitytoolkit.googleapis.com/v1/accounts:signUp?key=demo-api-key" -ContentType "application/json" -Body $body
+$token = $auth.idToken
+
+# 2. Synchronize the user + initial profile into PostgreSQL
+Invoke-RestMethod -Method Post -Uri "http://localhost:8000/v1/auth/sync" -Headers @{ Authorization = "Bearer $token" }
+
+# 3. Fetch the current user profile
+Invoke-RestMethod -Method Get -Uri "http://localhost:8000/v1/me" -Headers @{ Authorization = "Bearer $token" }
+```
+
+### Promoting the Initial Administrator
+
+Admin privileges live strictly in PostgreSQL (`users.role = 'admin'`) and cannot be set via HTTP. After the user has synced at least once via `POST /v1/auth/sync`, promote them using the backend CLI:
+
+```powershell
+cd backend
+.\.venv\Scripts\python.exe -m app.cli promote-admin student@example.edu.in
+```
+
+---
+
 ## Documentation
 
 - [docs/prd.md](docs/prd.md) — Product Requirements Document
