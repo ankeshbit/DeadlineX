@@ -48,18 +48,18 @@ def compute_reminder_fire_at(
     user_tz = validate_iana_timezone(user_timezone)
     deadline_utc = deadline_at.astimezone(UTC_ZONE)
 
-    if offset_minutes == 0:
-        local_deadline = deadline_utc.astimezone(user_tz)
-        morning_local = datetime.combine(local_deadline.date(), time(9, 0, 0), tzinfo=user_tz)
-        if deadline_has_time and morning_local >= local_deadline:
-            return deadline_utc - timedelta(hours=2)
-        return morning_local.astimezone(UTC_ZONE)
-
-    if not deadline_has_time and offset_minutes % 1440 == 0:
+    if not deadline_has_time and offset_minutes >= 0 and offset_minutes % 1440 == 0:
         days_before = offset_minutes // 1440
         canonical_date = deadline_utc.astimezone(IST_ZONE).date()
         target_date = canonical_date - timedelta(days=days_before)
         local_fire = datetime.combine(target_date, time(9, 0, 0), tzinfo=user_tz)
         return local_fire.astimezone(UTC_ZONE)
+
+    if offset_minutes == 0:
+        local_deadline = deadline_utc.astimezone(user_tz)
+        morning_local = datetime.combine(local_deadline.date(), time(9, 0, 0), tzinfo=user_tz)
+        if morning_local >= local_deadline:
+            return deadline_utc - timedelta(hours=2)
+        return morning_local.astimezone(UTC_ZONE)
 
     return deadline_utc - timedelta(minutes=offset_minutes)

@@ -276,3 +276,77 @@ def test_date_only_ist_eod_and_dec004_reminders() -> None:
 
     with pytest.raises(ValueError, match="Invalid IANA timezone"):
         validate_iana_timezone("Mars/Olympus_Mons")
+
+
+def test_date_only_and_exact_time_reminder_regression_cases() -> None:
+    # Date-only: 20 Dec 2026 EOD IST -> 2026-12-20T18:29:59Z (21 Dec 03:29:59 in Asia/Tokyo)
+    deadline_utc = date_only_to_ist_eod_utc(date(2026, 12, 20))
+    tokyo = ZoneInfo("Asia/Tokyo")
+    ist = ZoneInfo("Asia/Kolkata")
+
+    # 1. Date-only with Asia/Tokyo, offset 0 -> 09:00 on canonical IST date (20 Dec)
+    fire_tokyo_0 = compute_reminder_fire_at(
+        deadline_at=deadline_utc,
+        deadline_has_time=False,
+        offset_minutes=0,
+        user_timezone="Asia/Tokyo",
+    )
+    assert fire_tokyo_0.tzinfo == timezone.utc
+    assert fire_tokyo_0 == datetime(2026, 12, 20, 0, 0, 0, tzinfo=timezone.utc)
+    assert fire_tokyo_0.astimezone(tokyo) == datetime(2026, 12, 20, 9, 0, 0, tzinfo=tokyo)
+
+    # 2. Date-only with Asia/Tokyo, offset 1440 -> 09:00 on previous canonical date (19 Dec)
+    fire_tokyo_1d = compute_reminder_fire_at(
+        deadline_at=deadline_utc,
+        deadline_has_time=False,
+        offset_minutes=1440,
+        user_timezone="Asia/Tokyo",
+    )
+    assert fire_tokyo_1d.tzinfo == timezone.utc
+    assert fire_tokyo_1d == datetime(2026, 12, 19, 0, 0, 0, tzinfo=timezone.utc)
+    assert fire_tokyo_1d.astimezone(tokyo) == datetime(2026, 12, 19, 9, 0, 0, tzinfo=tokyo)
+
+    # 3. Date-only with Asia/Kolkata, offset 0 -> 09:00 IST on 20 Dec (03:30 UTC)
+    fire_ist_0 = compute_reminder_fire_at(
+        deadline_at=deadline_utc,
+        deadline_has_time=False,
+        offset_minutes=0,
+        user_timezone="Asia/Kolkata",
+    )
+    assert fire_ist_0.tzinfo == timezone.utc
+    assert fire_ist_0 == datetime(2026, 12, 20, 3, 30, 0, tzinfo=timezone.utc)
+    assert fire_ist_0.astimezone(ist) == datetime(2026, 12, 20, 9, 0, 0, tzinfo=ist)
+
+    # 4. Exact-time deadline before 09:00 -> two-hour fallback
+    early_exact = datetime(2026, 12, 20, 8, 30, 0, tzinfo=ist)
+    fire_early = compute_reminder_fire_at(
+        deadline_at=early_exact,
+        deadline_has_time=True,
+        offset_minutes=0,
+        user_timezone="Asia/Kolkata",
+    )
+    assert fire_early.tzinfo == timezone.utc
+    assert fire_early == datetime(2026, 12, 20, 1, 0, 0, tzinfo=timezone.utc)
+    assert fire_early.astimezone(ist) == datetime(2026, 12, 20, 6, 30, 0, tzinfo=ist)
+
+    # 5. Exact-time deadline after 09:00 -> normal 09:00 user-local day-of reminder
+    late_exact = datetime(2026, 12, 20, 17, 0, 0, tzinfo=ist)
+    fire_late = compute_reminder_fire_at(
+        deadline_at=late_exact,
+        deadline_has_time=True,
+        offset_minutes=0,
+        user_timezone="Asia/Kolkata",
+    )
+    assert fire_late.tzinfo == timezone.utc
+    assert fire_late == datetime(2026, 12, 20, 3, 30, 0, tzinfo=timezone.utc)
+    assert fire_late.astimezone(ist) == datetime(2026, 12, 20, 9, 0, 0, tzinfo=ist)
+
+    # 6. Exact-time non-zero offset preserves exact subtraction
+    fire_exact_1d = compute_reminder_fire_at(
+        deadline_at=late_exact,
+        deadline_has_time=True,
+        offset_minutes=1440,
+        user_timezone="Asia/Kolkata",
+    )
+    assert fire_exact_1d.tzinfo == timezone.utc
+    assert fire_exact_1d.astimezone(ist) == datetime(2026, 12, 19, 17, 0, 0, tzinfo=ist)
