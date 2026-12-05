@@ -259,7 +259,7 @@ Hides admin nav
 require_admin dependency enforces
 7.2 Student onboarding (FR-ONB)
 • FR-ONB-1: Progressive 4-step wizard: (1) Education: college, degree, branch, current year, graduation year; (2) Skills (typeahead from skills, max 30); (3) Interests + preferred categories; (4) Location + work-mode preference + timezone (auto-detected, editable, default Asia/Kolkata).
-• FR-ONB-2: Each step saves independently (resume later). Only name, degree, branch, current year, graduation year are required to unlock the matched feed; everything else is optional.
+• FR-ONB-2: Each step saves independently (resume later). Only full name, college, degree, branch, current year, and graduation year are required to unlock the matched feed; everything else is optional.
 • FR-ONB-3: MUST NOT collect phone, DOB, address, CGPA, or caste/category in MVP. (CGPA/category may be added later strictly as optional eligibility inputs.)
 • FR-ONB-4: Profile editable anytime; changes trigger match recomputation for that user.
 7.3 Automated opportunity discovery (FR-DISC)
@@ -2536,7 +2536,7 @@ AC-2
 /auth/sync creates exactly one user per Firebase UID, even under concurrent calls
 Integration test
 AC-3
-Onboarding completes in ≤ 2 minutes; required fields limited to name, degree, branch, year, graduation year; profile editable
+Onboarding completes in ≤ 2 minutes; required fields limited to full name, college, degree, branch, current year, and graduation year; profile editable
 E2E, usability check with 3 testers
 AC-4
 No private endpoint is reachable without authentication; every /me/* and /admin/* route has an automated auth/ownership/role test; cross-user access returns 404

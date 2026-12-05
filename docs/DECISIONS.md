@@ -11,7 +11,7 @@ This log records all resolved ambiguities from `prd.md`, architectural defaults,
 
 ## DEC-002: Initialize `user_profiles` During `POST /v1/auth/sync`
 - **Context:** `user_profiles` holds `timezone`, `reminder_defaults`, and `full_name`. If `user_profiles` didn't exist until onboarding finished, `/v1/me/settings` and `/v1/me/profile` would fail for new users.
-- **Decision:** Make `user_profiles.full_name` nullable in DB (`CHECK (full_name IS NULL OR char_length(full_name) BETWEEN 1 AND 120)`) and upsert a `user_profiles` row atomically during `POST /v1/auth/sync` (pre-filling `full_name` from Firebase `name` claim if present). Onboarding completes (`onboarding_completed_at` set) once `full_name`, `degree`, `branch`, `current_year`, and `graduation_year` are all non-null.
+- **Decision:** Make `user_profiles.full_name` nullable in DB (`CHECK (full_name IS NULL OR char_length(full_name) BETWEEN 1 AND 120)`) and upsert a `user_profiles` row atomically during `POST /v1/auth/sync` (pre-filling `full_name` from Firebase `name` claim if present). Onboarding completes (`onboarding_completed_at` set) only when all six required fields (`full_name`, `college`, `degree`, `branch`, `current_year`, and `graduation_year`) are populated.
 - **Consequence:** Every authenticated user always has valid profile/settings rows from first login.
 
 ## DEC-003: Orthogonal `archived_at` + Explicit Reporting Thresholds
