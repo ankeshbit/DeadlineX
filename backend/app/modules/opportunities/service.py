@@ -470,6 +470,32 @@ def _json_safe(value: Any) -> Any:
     return value
 
 
+def _load_locked_mutable_opportunity(
+    db: Session,
+    *,
+    opportunity_id: UUID,
+    expected_version: int,
+    archived_message: str,
+) -> Opportunity:
+    """Acquire a FOR UPDATE row lock before validating existence, archival, and version."""
+    opp = repository.get_opportunity_by_id_for_admin(
+        db,
+        opportunity_id=opportunity_id,
+        for_update=True,
+    )
+    if opp is None:
+        raise NotFoundError("Opportunity not found")
+    if opp.archived_at is not None:
+        raise ConflictError(archived_message, code="conflict")
+    if opp.version != expected_version:
+        raise ConflictError(
+            "Opportunity was modified by another admin",
+            code="version_conflict",
+            details={"current_version": opp.version},
+        )
+    return opp
+
+
 def update_opportunity_by_admin(
     db: Session,
     *,
@@ -477,18 +503,13 @@ def update_opportunity_by_admin(
     admin_user_id: UUID,
     payload: OpportunityUpdateIn,
 ) -> tuple[AdminOpportunityOut, dict[str, Any]]:
-    """Edit an opportunity with optimistic locking and verification diff logging."""
-    opp = repository.get_opportunity_by_id_for_admin(db, opportunity_id=opportunity_id)
-    if opp is None:
-        raise NotFoundError("Opportunity not found")
-    if opp.archived_at is not None:
-        raise ConflictError("Archived opportunities cannot be edited", code="conflict")
-    if opp.version != payload.version:
-        raise ConflictError(
-            "Opportunity was modified by another admin",
-            code="version_conflict",
-            details={"current_version": opp.version},
-        )
+    """Edit an opportunity with row-locked optimistic concurrency and diff logging."""
+    opp = _load_locked_mutable_opportunity(
+        db,
+        opportunity_id=opportunity_id,
+        expected_version=payload.version,
+        archived_message="Archived opportunities cannot be edited",
+    )
 
     fields_set = payload.model_fields_set
     if "category_id" in fields_set and payload.category_id is not None:
@@ -600,18 +621,13 @@ def approve_opportunity_by_admin(
     admin_user_id: UUID,
     payload: OpportunityApproveIn,
 ) -> tuple[AdminOpportunityOut, dict[str, Any]]:
-    """Approve and publish a pending or reported opportunity."""
-    opp = repository.get_opportunity_by_id_for_admin(db, opportunity_id=opportunity_id)
-    if opp is None:
-        raise NotFoundError("Opportunity not found")
-    if opp.archived_at is not None:
-        raise ConflictError("Archived opportunities cannot be approved", code="conflict")
-    if opp.version != payload.version:
-        raise ConflictError(
-            "Opportunity was modified by another admin",
-            code="version_conflict",
-            details={"current_version": opp.version},
-        )
+    """Approve and publish a pending or reported opportunity under row lock."""
+    opp = _load_locked_mutable_opportunity(
+        db,
+        opportunity_id=opportunity_id,
+        expected_version=payload.version,
+        archived_message="Archived opportunities cannot be approved",
+    )
     if opp.verification_status not in _VALID_APPROVE_SOURCES:
         raise ConflictError(
             f"Cannot approve an opportunity in '{opp.verification_status}' status",
@@ -661,18 +677,13 @@ def reject_opportunity_by_admin(
     admin_user_id: UUID,
     payload: OpportunityRejectIn,
 ) -> tuple[AdminOpportunityOut, dict[str, Any]]:
-    """Reject a pending or reported opportunity with a required reason."""
-    opp = repository.get_opportunity_by_id_for_admin(db, opportunity_id=opportunity_id)
-    if opp is None:
-        raise NotFoundError("Opportunity not found")
-    if opp.archived_at is not None:
-        raise ConflictError("Archived opportunities cannot be rejected", code="conflict")
-    if opp.version != payload.version:
-        raise ConflictError(
-            "Opportunity was modified by another admin",
-            code="version_conflict",
-            details={"current_version": opp.version},
-        )
+    """Reject a pending or reported opportunity with a required reason under row lock."""
+    opp = _load_locked_mutable_opportunity(
+        db,
+        opportunity_id=opportunity_id,
+        expected_version=payload.version,
+        archived_message="Archived opportunities cannot be rejected",
+    )
     if opp.verification_status not in _VALID_REJECT_SOURCES:
         raise ConflictError(
             f"Cannot reject an opportunity in '{opp.verification_status}' status",

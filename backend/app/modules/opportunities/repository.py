@@ -254,9 +254,13 @@ def get_public_opportunity_by_id(db: Session, *, opportunity_id: UUID) -> Opport
 
 
 def get_opportunity_by_id_for_admin(
-    db: Session, *, opportunity_id: UUID, include_verifications: bool = False
+    db: Session,
+    *,
+    opportunity_id: UUID,
+    include_verifications: bool = False,
+    for_update: bool = False,
 ) -> Opportunity | None:
-    """Return an opportunity by primary key for admin workflows."""
+    """Return an opportunity by primary key for admin workflows, optionally row-locked."""
     options = [
         selectinload(Opportunity.category),
         selectinload(Opportunity.opportunity_skills).selectinload(OpportunitySkill.skill),
@@ -264,6 +268,8 @@ def get_opportunity_by_id_for_admin(
     if include_verifications:
         options.append(selectinload(Opportunity.verifications))
     stmt = select(Opportunity).options(*options).where(Opportunity.id == opportunity_id)
+    if for_update:
+        stmt = stmt.with_for_update().execution_options(populate_existing=True)
     return db.scalar(stmt)
 
 

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import threading
 from collections.abc import Generator
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from uuid import UUID, uuid4
@@ -12,17 +14,26 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 
 from app.core.config import Settings
-from app.core.db import session_scope
-from app.core.errors import UnauthorizedError
+from app.core.db import get_session_factory, session_scope
+from app.core.errors import ConflictError, UnauthorizedError
 from app.core.security import VerifiedFirebaseClaims, get_token_verifier
 from app.db.seed import seed_catalog
 from app.main import create_app
+from app.modules.admin import service as admin_service
 from app.modules.admin.models import AuditLog
+from app.modules.admin.repository import create_audit_log
 from app.modules.catalog.models import Category, Skill
+from app.modules.opportunities import service as opp_service
 from app.modules.opportunities.models import (
     Opportunity,
     OpportunityReport,
     OpportunityVerification,
+)
+from app.modules.opportunities.schemas import (
+    OpportunityApproveIn,
+    OpportunityCreateIn,
+    OpportunityRejectIn,
+    OpportunityUpdateIn,
 )
 from app.modules.users.models import User
 from app.modules.users.repository import set_role
@@ -673,3 +684,225 @@ def test_admin_rbac_and_revocation_security(
         == 401
     )
     assert all(flag is True for flag in verifier.check_revoked_calls)
+
+
+def test_concurrent_postgres_edit_race_enforces_row_lock(
+    env: tuple[TestClient, StubTokenVerifier, dict[str, list]],
+    test_settings: Settings,
+) -> None:
+    client, verifier, tracker = env
+    admin = _sync_user(client, verifier, tracker, test_settings, token="tok-lock-edit", admin=True)
+    admin_id = UUID(admin["id"])
+    cats, _ = _catalog_refs(test_settings)
+    factory = get_session_factory(test_settings)
+
+    with session_scope(test_settings) as s:
+        created = admin_service.create_opportunity(
+            s,
+            admin_user_id=admin_id,
+            payload=OpportunityCreateIn(
+                category_id=cats["internships"],
+                title=f"Race Edit Base {uuid4().hex[:6]}",
+                organization="LockCo",
+                application_url=f"https://example.org/lock-edit-{uuid4().hex[:8]}",
+            ),
+        )
+    opp_id = created.id
+    tracker["opp_ids"].append(opp_id)
+
+    # 1) Deterministically prove Session 2 blocks on PostgreSQL FOR UPDATE until Session 1 commits.
+    s1 = factory()
+    t2_started = threading.Event()
+    t2_result: list[object] = []
+
+    def run_competing_edit() -> None:
+        s2 = factory()
+        try:
+            t2_started.set()
+            res = admin_service.update_opportunity(
+                s2,
+                opportunity_id=opp_id,
+                admin_user_id=admin_id,
+                payload=OpportunityUpdateIn(version=1, title="Losing Blocked Edit"),
+            )
+            t2_result.append(res)
+        except Exception as exc:  # noqa: BLE001
+            t2_result.append(exc)
+        finally:
+            s2.close()
+
+    try:
+        out1, changes1 = opp_service.update_opportunity_by_admin(
+            s1,
+            opportunity_id=opp_id,
+            admin_user_id=admin_id,
+            payload=OpportunityUpdateIn(version=1, title="Winning Locked Edit"),
+        )
+        assert out1.version == 2
+        create_audit_log(
+            s1,
+            actor_user_id=admin_id,
+            action="opportunity.edited",
+            entity_type="opportunity",
+            entity_id=opp_id,
+            before={k: v["old"] for k, v in changes1.items()},
+            after={k: v["new"] for k, v in changes1.items()},
+        )
+
+        thread2 = threading.Thread(target=run_competing_edit)
+        thread2.start()
+        assert t2_started.wait(timeout=2.0)
+        # While Session 1 still holds the FOR UPDATE row lock, Session 2 must remain blocked.
+        thread2.join(timeout=0.25)
+        assert thread2.is_alive() is True
+
+        s1.commit()
+        thread2.join(timeout=5.0)
+        assert not thread2.is_alive()
+    finally:
+        s1.close()
+
+    assert len(t2_result) == 1
+    assert isinstance(t2_result[0], ConflictError)
+    assert t2_result[0].code == "version_conflict"
+    assert t2_result[0].details == {"current_version": 2}
+
+    # 2) Simultaneous Barrier(2) race on version=2 -> strictly 1 succeeds, 1 conflicts.
+    barrier = threading.Barrier(2)
+
+    def race_edit(label: str):
+        session = factory()
+        try:
+            barrier.wait(timeout=5.0)
+            return admin_service.update_opportunity(
+                session,
+                opportunity_id=opp_id,
+                admin_user_id=admin_id,
+                payload=OpportunityUpdateIn(version=2, title=label),
+            )
+        finally:
+            session.close()
+
+    wins: list[str] = []
+    conflicts: list[ConflictError] = []
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futs = [
+            pool.submit(race_edit, "Concurrent Winner A"),
+            pool.submit(race_edit, "Concurrent Winner B"),
+        ]
+        for fut in futs:
+            try:
+                res = fut.result()
+                wins.append(res.title)
+            except ConflictError as exc:
+                conflicts.append(exc)
+
+    assert len(wins) == 1
+    assert len(conflicts) == 1
+    assert conflicts[0].code == "version_conflict"
+    assert conflicts[0].details == {"current_version": 3}
+
+    with session_scope(test_settings) as check_session:
+        opp_row = check_session.scalar(select(Opportunity).where(Opportunity.id == opp_id))
+        assert opp_row is not None
+        assert opp_row.version == 3
+        assert opp_row.title == wins[0]
+        verifs = check_session.scalars(
+            select(OpportunityVerification).where(OpportunityVerification.opportunity_id == opp_id)
+        ).all()
+        assert [v.action for v in sorted(verifs, key=lambda x: x.created_at)] == [
+            "created",
+            "edited",
+            "edited",
+        ]
+        logs = check_session.scalars(select(AuditLog).where(AuditLog.entity_id == opp_id)).all()
+        assert len(logs) == 3
+
+
+def test_concurrent_postgres_approve_vs_reject_race(
+    env: tuple[TestClient, StubTokenVerifier, dict[str, list]],
+    test_settings: Settings,
+) -> None:
+    client, verifier, tracker = env
+    admin = _sync_user(client, verifier, tracker, test_settings, token="tok-lock-dec", admin=True)
+    admin_id = UUID(admin["id"])
+    cats, _ = _catalog_refs(test_settings)
+    factory = get_session_factory(test_settings)
+    future_date = (datetime.now(timezone.utc) + timedelta(days=10)).date()
+
+    with session_scope(test_settings) as s:
+        created = admin_service.create_opportunity(
+            s,
+            admin_user_id=admin_id,
+            payload=OpportunityCreateIn(
+                category_id=cats["hackathons"],
+                title=f"Race Decision Opp {uuid4().hex[:6]}",
+                organization="DecisionCo",
+                deadline_date=future_date,
+                application_url=f"https://example.org/lock-dec-{uuid4().hex[:8]}",
+            ),
+        )
+    opp_id = created.id
+    tracker["opp_ids"].append(opp_id)
+
+    barrier = threading.Barrier(2)
+
+    def run_approve():
+        session = factory()
+        try:
+            barrier.wait(timeout=5.0)
+            return admin_service.approve_opportunity(
+                session,
+                opportunity_id=opp_id,
+                admin_user_id=admin_id,
+                payload=OpportunityApproveIn(version=1, note="Approve wins"),
+            )
+        finally:
+            session.close()
+
+    def run_reject():
+        session = factory()
+        try:
+            barrier.wait(timeout=5.0)
+            return admin_service.reject_opportunity(
+                session,
+                opportunity_id=opp_id,
+                admin_user_id=admin_id,
+                payload=OpportunityRejectIn(version=1, reason="Reject wins"),
+            )
+        finally:
+            session.close()
+
+    winner_status: list[str] = []
+    conflicts: list[ConflictError] = []
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        for fut in (pool.submit(run_approve), pool.submit(run_reject)):
+            try:
+                res = fut.result()
+                winner_status.append(res.verification_status)
+            except ConflictError as exc:
+                conflicts.append(exc)
+
+    assert len(winner_status) == 1
+    assert winner_status[0] in {"verified", "rejected"}
+    assert len(conflicts) == 1
+    assert conflicts[0].code == "version_conflict"
+    assert conflicts[0].details == {"current_version": 2}
+
+    with session_scope(test_settings) as check_session:
+        opp_row = check_session.scalar(select(Opportunity).where(Opportunity.id == opp_id))
+        assert opp_row is not None
+        assert opp_row.version == 2
+        assert opp_row.verification_status == winner_status[0]
+
+        verifs = check_session.scalars(
+            select(OpportunityVerification).where(OpportunityVerification.opportunity_id == opp_id)
+        ).all()
+        expected_action = "approved" if winner_status[0] == "verified" else "rejected"
+        assert sorted(v.action for v in verifs) == sorted(["created", expected_action])
+
+        logs = check_session.scalars(select(AuditLog).where(AuditLog.entity_id == opp_id)).all()
+        expected_log = (
+            "opportunity.approved" if expected_action == "approved" else "opportunity.rejected"
+        )
+        assert sorted(log.action for log in logs) == sorted(["opportunity.created", expected_log])
