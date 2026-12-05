@@ -5,6 +5,7 @@
 :root {
   --bg: #ffffff;
   --surface: #fafafa;
+  --muted-surface: #f1f5f9;
   --border: #e5e7eb;
   --text: #0f172a;
   --muted: #64748b;
@@ -17,6 +18,7 @@
 .dark {
   --bg: #0b0d12;
   --surface: #12151c;
+  --muted-surface: #1b202b;
   --border: #232733;
   --text: #e6e8ee;
   --muted: #8a91a5;
@@ -26,9 +28,26 @@
   --danger: #ef4444;
 }
 
-body {
-  background-color: var(--bg);
-  color: var(--text);
-  font-family: Inter, system-ui, -apple-system, sans-serif;
-  -webkit-font-smoothing: antialiased;
+@layer base {
+  * {
+    @apply border-border;
+  }
+
+  body {
+    background-color: var(--bg);
+    color: var(--text);
+    font-family: Inter, system-ui, -apple-system, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
 }

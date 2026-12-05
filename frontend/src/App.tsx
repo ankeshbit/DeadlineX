@@ -1,16 +1,86 @@
+import { Link, Route, Routes } from "react-router-dom";
+
+import {
+  PublicOnlyRoute,
+  RequireAdmin,
+  RequireAuth,
+  RequireOnboarded,
+} from "@/components/auth/RouteGuards";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
+import { AdminShellPage } from "@/pages/AdminShellPage";
+import { AppHomePage } from "@/pages/AppHomePage";
+import { ForgotPasswordPage } from "@/pages/ForgotPasswordPage";
+import { LandingPage } from "@/pages/LandingPage";
+import { LoginPage } from "@/pages/LoginPage";
+import { OnboardingPage } from "@/pages/OnboardingPage";
+import { ProfilePage } from "@/pages/ProfilePage";
+import { ResetPasswordPage } from "@/pages/ResetPasswordPage";
+import { SettingsPage } from "@/pages/SettingsPage";
+import { SignUpPage } from "@/pages/SignUpPage";
+import { AuthProvider } from "@/providers/AuthProvider";
+import { ThemeProvider } from "@/providers/ThemeProvider";
+import { ToastProvider } from "@/providers/ToastProvider";
+
+function NotFoundPage() {
+  return (
+    <main className="flex min-h-screen items-center justify-center bg-background px-4 text-foreground">
+      <Card className="w-full max-w-md">
+        <CardContent className="space-y-4 pt-6 text-center">
+          <p className="font-mono text-xs uppercase text-muted-foreground">404</p>
+          <h1 className="text-xl font-semibold">Page not found</h1>
+          <p className="text-sm text-muted-foreground">
+            The route you requested does not exist on DeadlineX.
+          </p>
+          <Button asChild>
+            <Link to="/">Go home</Link>
+          </Button>
+        </CardContent>
+      </Card>
+    </main>
+  );
+}
+
+export function AppRoutes() {
+  return (
+    <Routes>
+      <Route path="/" element={<LandingPage />} />
+
+      <Route element={<PublicOnlyRoute />}>
+        <Route path="/login" element={<LoginPage />} />
+        <Route path="/signup" element={<SignUpPage />} />
+      </Route>
+
+      <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+      <Route path="/reset-password" element={<ResetPasswordPage />} />
+
+      <Route element={<RequireAuth />}>
+        <Route path="/onboarding" element={<OnboardingPage />} />
+        <Route path="/profile" element={<ProfilePage />} />
+        <Route path="/settings" element={<SettingsPage />} />
+      </Route>
+
+      <Route element={<RequireOnboarded />}>
+        <Route path="/app" element={<AppHomePage />} />
+      </Route>
+
+      <Route element={<RequireAdmin />}>
+        <Route path="/admin" element={<AdminShellPage />} />
+      </Route>
+
+      <Route path="*" element={<NotFoundPage />} />
+    </Routes>
+  );
+}
+
 export default function App() {
   return (
-    <main className="min-h-screen bg-background text-foreground flex items-center justify-center p-6">
-      <section className="w-full max-w-xl rounded-[10px] border border-border bg-surface p-8 space-y-4">
-        <div className="inline-flex items-center rounded-full border border-border px-3 py-1 text-xs font-medium text-muted">
-          Phase 1 Foundation
-        </div>
-        <h1 className="text-2xl font-semibold tracking-tight">DeadlineX</h1>
-        <p className="text-sm text-muted leading-relaxed">
-          Discover verified opportunities, check transparent eligibility, track every
-          application, and never miss a deadline.
-        </p>
-      </section>
-    </main>
+    <ThemeProvider>
+      <ToastProvider>
+        <AuthProvider>
+          <AppRoutes />
+        </AuthProvider>
+      </ToastProvider>
+    </ThemeProvider>
   );
 }

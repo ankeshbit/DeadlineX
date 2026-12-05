@@ -2,7 +2,7 @@
 
 Opportunity discovery, transparent eligibility matching, application tracking, and reliable deadline reminders for Indian college students.
 
-> **Current status:** Phase 1 — Task `P1-04` (Student Profile, Skills & Onboarding API).
+> **Current status:** Phase 1 — Task `P1-05` (Frontend Foundation, Auth & Onboarding UI).
 
 ---
 

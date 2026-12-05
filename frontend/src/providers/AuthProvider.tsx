@@ -1,0 +1,335 @@
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import { useQueryClient } from "@tanstack/react-query";
+
+import { api as defaultApi, createDeadlineXApi, type DeadlineXApi } from "@/lib/api";
+import { ApiClient, ApiError, apiClient as defaultApiClient } from "@/lib/apiClient";
+import { firebaseAuthClient, mapFirebaseError, type AuthClient, type AuthSessionUser } from "@/lib/firebase";
+import type { MeOut, ProfileOut } from "@/types/api";
+
+export type AuthStatus = "loading" | "unauthenticated" | "authenticated";
+
+export interface AuthContextValue {
+  status: AuthStatus;
+  api: DeadlineXApi;
+  firebaseUser: AuthSessionUser | null;
+  account: MeOut | null;
+  authError: string | null;
+  clearAuthError: () => void;
+  loginWithEmail: (email: string, password: string) => Promise<MeOut>;
+  signupWithEmail: (input: { fullName: string; email: string; password: string }) => Promise<MeOut>;
+  loginWithGoogle: () => Promise<MeOut>;
+  logout: () => Promise<void>;
+  resendVerification: () => Promise<void>;
+  refreshVerification: () => Promise<MeOut | null>;
+  refreshAccount: () => Promise<MeOut | null>;
+  applyProfileUpdate: (profile: ProfileOut) => void;
+}
+
+const AuthContext = createContext<AuthContextValue | null>(null);
+
+interface AuthProviderProps {
+  children: ReactNode;
+  authClient?: AuthClient;
+  client?: ApiClient;
+}
+
+export function AuthProvider({
+  children,
+  authClient = firebaseAuthClient,
+  client = defaultApiClient,
+}: AuthProviderProps) {
+  const queryClient = useQueryClient();
+  const api = useMemo(
+    () => (client === defaultApiClient ? defaultApi : createDeadlineXApi(client)),
+    [client],
+  );
+
+  const [status, setStatus] = useState<AuthStatus>("loading");
+  const [firebaseUser, setFirebaseUser] = useState<AuthSessionUser | null>(null);
+  const [account, setAccount] = useState<MeOut | null>(null);
+  const [authError, setAuthError] = useState<string | null>(null);
+
+  const inFlightSyncRef = useRef<{ uid: string; promise: Promise<MeOut> } | null>(null);
+  const lastSyncedUidRef = useRef<string | null>(null);
+  const accountRef = useRef<MeOut | null>(null);
+  const suppressListenerSyncRef = useRef<boolean>(false);
+  const handlingUnauthorizedRef = useRef<boolean>(false);
+
+  accountRef.current = account;
+
+  const resetSession = useCallback(
+    (errorMessage: string | null = null) => {
+      inFlightSyncRef.current = null;
+      lastSyncedUidRef.current = null;
+      setFirebaseUser(null);
+      setAccount(null);
+      setAuthError(errorMessage);
+      setStatus("unauthenticated");
+      queryClient.clear();
+    },
+    [queryClient],
+  );
+
+  const handleUnauthorized = useCallback(async () => {
+    if (handlingUnauthorizedRef.current) {
+      return;
+    }
+    handlingUnauthorizedRef.current = true;
+    try {
+      try {
+        await authClient.signOut();
+      } catch {
+        // Ignore signOut errors when tearing down an already invalid session.
+      }
+      resetSession("Your session expired or was revoked. Please log in again.");
+    } finally {
+      handlingUnauthorizedRef.current = false;
+    }
+  }, [authClient, resetSession]);
+
+  useEffect(() => {
+    client.configureAuthHandlers({
+      getToken: (forceRefresh = false) => authClient.getIdToken(forceRefresh),
+      onUnauthorized: handleUnauthorized,
+    });
+  }, [authClient, client, handleUnauthorized]);
+
+  const syncUserSession = useCallback(
+    async (
+      fbUser: AuthSessionUser,
+      options: { force?: boolean } = {},
+    ): Promise<MeOut> => {
+      if (!options.force && inFlightSyncRef.current?.uid === fbUser.uid) {
+        return inFlightSyncRef.current.promise;
+      }
+
+      const promise = (async () => {
+        await api.syncAuth();
+        const me = await api.getMe();
+        lastSyncedUidRef.current = fbUser.uid;
+        setFirebaseUser(fbUser);
+        setAccount(me);
+        setAuthError(null);
+        setStatus("authenticated");
+        return me;
+      })();
+
+      inFlightSyncRef.current = { uid: fbUser.uid, promise };
+      try {
+        return await promise;
+      } finally {
+        if (inFlightSyncRef.current?.promise === promise) {
+          inFlightSyncRef.current = null;
+        }
+      }
+    },
+    [api],
+  );
+
+  useEffect(() => {
+    let active = true;
+    const unsubscribe = authClient.onAuthStateChanged((nextUser) => {
+      if (!active) {
+        return;
+      }
+      if (!nextUser) {
+        if (!suppressListenerSyncRef.current) {
+          resetSession(null);
+        }
+        return;
+      }
+      setFirebaseUser(nextUser);
+      if (suppressListenerSyncRef.current) {
+        return;
+      }
+      if (lastSyncedUidRef.current === nextUser.uid && accountRef.current !== null) {
+        return;
+      }
+      void syncUserSession(nextUser).catch((err: unknown) => {
+        if (!active) {
+          return;
+        }
+        const message =
+          err instanceof ApiError ? err.message : "Unable to synchronize your account session.";
+        resetSession(message);
+      });
+    });
+
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, [authClient, resetSession, syncUserSession]);
+
+  const loginWithEmail = useCallback(
+    async (email: string, password: string): Promise<MeOut> => {
+      setAuthError(null);
+      suppressListenerSyncRef.current = true;
+      try {
+        const fbUser = await authClient.signInWithEmail(email, password);
+        return await syncUserSession(fbUser, { force: true });
+      } catch (err) {
+        const message = err instanceof ApiError ? err.message : mapFirebaseError(err);
+        setAuthError(message);
+        throw new Error(message);
+      } finally {
+        suppressListenerSyncRef.current = false;
+      }
+    },
+    [authClient, syncUserSession],
+  );
+
+  const signupWithEmail = useCallback(
+    async ({
+      fullName,
+      email,
+      password,
+    }: {
+      fullName: string;
+      email: string;
+      password: string;
+    }): Promise<MeOut> => {
+      setAuthError(null);
+      suppressListenerSyncRef.current = true;
+      try {
+        const fbUser = await authClient.signUpWithEmail(email, password, fullName);
+        await authClient.getIdToken(true);
+        return await syncUserSession(fbUser, { force: true });
+      } catch (err) {
+        const message = err instanceof ApiError ? err.message : mapFirebaseError(err);
+        setAuthError(message);
+        throw new Error(message);
+      } finally {
+        suppressListenerSyncRef.current = false;
+      }
+    },
+    [authClient, syncUserSession],
+  );
+
+  const loginWithGoogle = useCallback(async (): Promise<MeOut> => {
+    setAuthError(null);
+    suppressListenerSyncRef.current = true;
+    try {
+      const fbUser = await authClient.signInWithGoogle();
+      return await syncUserSession(fbUser, { force: true });
+    } catch (err) {
+      const message = err instanceof ApiError ? err.message : mapFirebaseError(err);
+      setAuthError(message);
+      throw new Error(message);
+    } finally {
+      suppressListenerSyncRef.current = false;
+    }
+  }, [authClient, syncUserSession]);
+
+  const logout = useCallback(async () => {
+    suppressListenerSyncRef.current = true;
+    try {
+      await authClient.signOut();
+    } finally {
+      suppressListenerSyncRef.current = false;
+      resetSession(null);
+    }
+  }, [authClient, resetSession]);
+
+  const resendVerification = useCallback(async () => {
+    await authClient.resendVerificationEmail();
+  }, [authClient]);
+
+  const refreshVerification = useCallback(async (): Promise<MeOut | null> => {
+    const updatedUser = await authClient.reloadCurrentUser();
+    if (!updatedUser) {
+      resetSession(null);
+      return null;
+    }
+    await authClient.getIdToken(true);
+    return syncUserSession(updatedUser, { force: true });
+  }, [authClient, resetSession, syncUserSession]);
+
+  const refreshAccount = useCallback(async (): Promise<MeOut | null> => {
+    if (!firebaseUser) {
+      return null;
+    }
+    const me = await api.getMe();
+    setAccount(me);
+    return me;
+  }, [api, firebaseUser]);
+
+  const applyProfileUpdate = useCallback((profile: ProfileOut) => {
+    setAccount((prev) => {
+      if (!prev) {
+        return prev;
+      }
+      return {
+        ...prev,
+        onboarding_completed: profile.onboarding_completed,
+        profile: {
+          full_name: profile.full_name,
+          college: profile.college,
+          degree: profile.degree,
+          branch: profile.branch,
+          current_year: profile.current_year,
+          graduation_year: profile.graduation_year,
+          timezone: profile.timezone,
+          onboarding_step: profile.onboarding_step,
+          onboarding_completed_at: profile.onboarding_completed_at,
+        },
+      };
+    });
+  }, []);
+
+  const clearAuthError = useCallback(() => setAuthError(null), []);
+
+  const value = useMemo<AuthContextValue>(
+    () => ({
+      status,
+      api,
+      firebaseUser,
+      account,
+      authError,
+      clearAuthError,
+      loginWithEmail,
+      signupWithEmail,
+      loginWithGoogle,
+      logout,
+      resendVerification,
+      refreshVerification,
+      refreshAccount,
+      applyProfileUpdate,
+    }),
+    [
+      account,
+      api,
+      applyProfileUpdate,
+      authError,
+      clearAuthError,
+      firebaseUser,
+      loginWithEmail,
+      loginWithGoogle,
+      logout,
+      refreshAccount,
+      refreshVerification,
+      resendVerification,
+      signupWithEmail,
+      status,
+    ],
+  );
+
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
+}
+
+export function useAuth(): AuthContextValue {
+  const ctx = useContext(AuthContext);
+  if (!ctx) {
+    throw new Error("useAuth must be used within an AuthProvider");
+  }
+  return ctx;
+}

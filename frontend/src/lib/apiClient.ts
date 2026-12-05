@@ -1,0 +1,225 @@
+import { getFrontendEnv } from "@/lib/env";
+import type { ApiErrorDetailItem, ApiErrorEnvelope } from "@/types/api";
+
+export type RequestAuthMode = "required" | "none";
+
+export interface ApiRequestOptions {
+  method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+  body?: unknown;
+  query?: Record<string, string | number | boolean | null | undefined>;
+  auth?: RequestAuthMode;
+  signal?: AbortSignal;
+}
+
+export class ApiError extends Error {
+  readonly status: number;
+  readonly code: string;
+  readonly details?: ApiErrorDetailItem[] | Record<string, unknown>;
+  readonly requestId?: string;
+
+  constructor(
+    status: number,
+    code: string,
+    message: string,
+    details?: ApiErrorDetailItem[] | Record<string, unknown>,
+    requestId?: string,
+  ) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+    this.code = code;
+    this.details = details;
+    this.requestId = requestId;
+  }
+}
+
+export interface ApiClientDeps {
+  baseUrl?: string;
+  fetchFn?: typeof fetch;
+  getToken: (forceRefresh?: boolean) => Promise<string | null>;
+  onUnauthorized?: () => void | Promise<void>;
+}
+
+function isErrorEnvelope(payload: unknown): payload is ApiErrorEnvelope {
+  if (typeof payload !== "object" || payload === null) {
+    return false;
+  }
+  const maybeError = (payload as { error?: unknown }).error;
+  return (
+    typeof maybeError === "object" &&
+    maybeError !== null &&
+    typeof (maybeError as { code?: unknown }).code === "string" &&
+    typeof (maybeError as { message?: unknown }).message === "string"
+  );
+}
+
+function buildUrl(
+  baseUrl: string,
+  path: string,
+  query?: Record<string, string | number | boolean | null | undefined>,
+): string {
+  const normalizedPath = path.startsWith("/") ? path : `/${path}`;
+  const url = new URL(`${baseUrl}${normalizedPath}`);
+  if (query) {
+    for (const [key, value] of Object.entries(query)) {
+      if (value !== undefined && value !== null && String(value) !== "") {
+        url.searchParams.set(key, String(value));
+      }
+    }
+  }
+  return url.toString();
+}
+
+async function parseResponseBody(response: Response): Promise<unknown> {
+  if (response.status === 204) {
+    return undefined;
+  }
+  const contentType = response.headers.get("content-type") ?? "";
+  if (!contentType.includes("application/json")) {
+    const text = await response.text();
+    return text || undefined;
+  }
+  try {
+    return await response.json();
+  } catch {
+    return undefined;
+  }
+}
+
+function toApiError(status: number, payload: unknown): ApiError {
+  if (isErrorEnvelope(payload)) {
+    return new ApiError(
+      status,
+      payload.error.code,
+      payload.error.message,
+      payload.error.details,
+      payload.error.request_id,
+    );
+  }
+  return new ApiError(status, status === 401 ? "invalid_token" : "http_error", `Request failed (${status})`);
+}
+
+export function extractFieldErrors(error: unknown): Record<string, string> {
+  if (!(error instanceof ApiError) || !Array.isArray(error.details)) {
+    return {};
+  }
+  const result: Record<string, string> = {};
+  for (const item of error.details) {
+    const rawField = item.field;
+    const cleanField = rawField.startsWith("body.") ? rawField.slice(5) : rawField;
+    if (cleanField && !(cleanField in result)) {
+      result[cleanField] = item.issue;
+    }
+  }
+  return result;
+}
+
+export class ApiClient {
+  private readonly baseUrl: string;
+  private readonly fetchFn: typeof fetch;
+  private getToken: (forceRefresh?: boolean) => Promise<string | null>;
+  private onUnauthorized?: () => void | Promise<void>;
+
+  constructor(deps: ApiClientDeps) {
+    this.baseUrl = (deps.baseUrl ?? getFrontendEnv().apiBaseUrl).replace(/\/+$/, "");
+    this.fetchFn = deps.fetchFn ?? ((input, init) => fetch(input, init));
+    this.getToken = deps.getToken;
+    this.onUnauthorized = deps.onUnauthorized;
+  }
+
+  configureAuthHandlers(handlers: {
+    getToken: (forceRefresh?: boolean) => Promise<string | null>;
+    onUnauthorized?: () => void | Promise<void>;
+  }): void {
+    this.getToken = handlers.getToken;
+    this.onUnauthorized = handlers.onUnauthorized;
+  }
+
+  private async executeOnce(
+    path: string,
+    options: ApiRequestOptions,
+    token: string | null,
+  ): Promise<Response> {
+    const headers: Record<string, string> = {};
+    if (token) {
+      headers.Authorization = `Bearer ${token}`;
+    }
+    let bodyPayload: string | undefined;
+    if (options.body !== undefined) {
+      headers["Content-Type"] = "application/json";
+      bodyPayload = JSON.stringify(options.body);
+    }
+
+    const url = buildUrl(this.baseUrl, path, options.query);
+    return this.fetchFn(url, {
+      method: options.method ?? "GET",
+      headers,
+      body: bodyPayload,
+      signal: options.signal,
+    });
+  }
+
+  async request<T>(path: string, options: ApiRequestOptions = {}): Promise<T> {
+    const authMode = options.auth ?? "required";
+    let token: string | null = null;
+
+    if (authMode === "required") {
+      token = await this.getToken(false);
+      if (!token) {
+        await this.onUnauthorized?.();
+        throw new ApiError(401, "invalid_token", "Your session has expired. Please log in again.");
+      }
+    }
+
+    let response: Response;
+    try {
+      response = await this.executeOnce(path, options, token);
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") {
+        throw err;
+      }
+      throw new ApiError(0, "network_error", "Unable to reach the DeadlineX server. Please try again.");
+    }
+
+    if (response.status === 401 && authMode === "required") {
+      let refreshedToken: string | null = null;
+      try {
+        refreshedToken = await this.getToken(true);
+      } catch {
+        refreshedToken = null;
+      }
+
+      if (refreshedToken) {
+        try {
+          response = await this.executeOnce(path, options, refreshedToken);
+        } catch (err) {
+          if (err instanceof DOMException && err.name === "AbortError") {
+            throw err;
+          }
+          throw new ApiError(0, "network_error", "Unable to reach the DeadlineX server. Please try again.");
+        }
+      }
+
+      if (response.status === 401) {
+        const parsed = await parseResponseBody(response);
+        await this.onUnauthorized?.();
+        throw toApiError(401, parsed);
+      }
+    }
+
+    const parsedBody = await parseResponseBody(response);
+    if (!response.ok) {
+      throw toApiError(response.status, parsedBody);
+    }
+
+    return parsedBody as T;
+  }
+}
+
+export function createApiClient(deps: ApiClientDeps): ApiClient {
+  return new ApiClient(deps);
+}
+
+export const apiClient = new ApiClient({
+  getToken: async () => null,
+});
