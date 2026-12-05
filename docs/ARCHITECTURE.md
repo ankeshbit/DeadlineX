@@ -1,0 +1,109 @@
+# DeadlineX — System Architecture
+
+**Pattern:** Modular Monolith (single repository, single FastAPI backend + Celery workers, single React SPA). No microservices.
+
+---
+
+## 1. High-Level Topology
+
+```
+┌────────────────────────┐         HTTPS + Bearer JWT         ┌──────────────────────────────┐
+│  React SPA (Vite/TS)   │ ─────────────────────────────────► │       FastAPI API (/v1)      │
+│  + Firebase Client SDK │                                    │   (Sync SQLAlchemy + psycopg3)│
+└───────────┬────────────┘                                    └───────┬──────────────┬───────┘
+            │                                                         │              │
+            ▼                                                         ▼              ▼
+┌────────────────────────┐                                    ┌──────────────┐ ┌───────────┐
+│ Firebase Auth / Emul.  │ ◄── ID Token Verification ──────── │ Neon Postgres│ │   Redis   │
+└────────────────────────┘      (Firebase Admin SDK)          │ (PgBouncer)  │ │ (Broker + │
+                                                              └───────▲──────┘ │ RateLimit)│
+                                                                      │        └─────▲─────┘
+┌────────────────────────┐         ┌─────────────────────────┐        │              │
+│  Public Sources        │ ◄────── │  Celery Workers         │ ───────┴──────────────┤
+│  (RSS / API / HTML)    │         │  (ingest/default/notify)│                       │
+└────────────────────────┘         └────────────┬────────────┘                       │
+                                                │             ┌──────────────────────┴─────┐
+                                                ▼             │       Celery Beat          │
+                                   ┌─────────────────────────┐│  (Single scheduler inst.)  │
+                                   │ EmailProvider           │└────────────────────────────┘
+                                   │ (Mailpit / Resend / SMTP)│
+                                   └─────────────────────────┘
+```
+
+---
+
+## 2. Backend Architecture (`backend/app/`)
+
+### Layering Rule (Strict)
+Every domain module follows:
+`router.py` (HTTP, request/response schemas, auth dependencies)
+→ `service.py` (business logic, state machines, transaction boundaries, cross-module coordination)
+→ `repository.py` (SQLAlchemy 2.0 queries, mandatory `user_id` parameter for user-owned data)
+→ `models.py` (ORM models) & `schemas.py` (Pydantic v2 models with `extra='forbid'` on write inputs).
+
+**Rules:**
+- Routers contain zero business logic and zero raw SQLAlchemy queries.
+- Cross-module communication goes through service functions/interfaces, never direct imports of another module's repository.
+- Sync SQLAlchemy 2.0 (`psycopg` 3) is used across both FastAPI (threadpool) and Celery workers so repositories and services share one code path.
+- PgBouncer transaction pooling requires `prepare_threshold=None` for the runtime engine; Alembic uses `DATABASE_DIRECT_URL`.
+
+### Core Cross-Cutting Package (`app/core/`)
+| File | Responsibility |
+|---|---|
+| `config.py` | `pydantic-settings` typed config (DB pooled/direct URLs, Redis URL, Firebase project/credentials/emulator host, cursor HMAC secret, email provider config, CORS origins) |
+| `db.py` | SQLAlchemy engine (`prepare_threshold=None`), `SessionLocal`, `get_db()` dependency |
+| `security.py` | Firebase Admin SDK init (supports `FIREBASE_AUTH_EMULATOR_HOST`), token verification, dependencies: `get_current_user`, `get_optional_current_user`, `require_verified`, `require_admin`, `allow_public` |
+| `errors.py` | Canonical JSON error envelope `{error: {code, message, details, request_id}}` and exception handlers |
+| `logging.py` | Structured JSON logging with `request_id` correlation, redacting tokens/emails/bodies |
+| `rate_limit.py` | Redis-backed sliding/fixed window rate limiter (FastAPI dependency) |
+| `pagination.py` | HMAC-SHA256 signed base64url keyset cursors (`sort_value`, `id`) |
+| `time.py` | UTC normalization, `Asia/Kolkata` date-only EOD (`23:59:59 IST`), IANA timezone validation, DST-safe reminder calculation |
+
+### Domain Modules (`app/modules/`)
+| Module | Phase | Responsibilities |
+|---|---|---|
+| `auth` | P1 | `POST /v1/auth/sync` (idempotent `firebase_uid` upsert + initial `user_profiles` creation), token claim sync |
+| `users` | P1 / P4 | `GET /v1/me`; P4: `GET /v1/me/export` (JSON export), `DELETE /v1/me` (token-revoked hard cascade + Firebase delete + audit) |
+| `profiles` | P1 | `GET/PATCH /v1/me/profile`, `PUT /v1/me/skills`, `GET/PATCH /v1/me/settings`, onboarding completion tracking, increments `profile_version` |
+| `catalog` | P1 | `categories` (extensible JSON schema attributes), `skills` typeahead (`GET /v1/skills`), `GET /v1/categories`, `GET /v1/filters/meta` |
+| `opportunities` | P1 / P4 | Public feed (`GET /v1/opportunities` with FTS `tsvector`, `pg_trgm`, filters, keyset pagination), detail (`GET /v1/opportunities/{id}`), lifecycle state machine; P4: user reporting (`POST /v1/opportunities/{id}/report`) |
+| `matching` | P1 | Pure `engine.py` (hard criteria → 4 statuses; weighted 0–100 preference score; explainable `reasons[]`), `service.py` (bulk recompute & `user_opportunity_matches` persistence), `/v1/me/matches/{id}`, `/v1/me/recommendations` |
+| `saved` | P1 / P3 | `PUT/DELETE/GET /v1/me/saved`; P3 hook to schedule/cancel default reminders |
+| `applications` | P1 / P3 | Tracker CRUD (`POST/GET/PATCH/DELETE /v1/me/applications`), 9 statuses, `application_status_history`, P3 hook to cancel reminders on terminal statuses |
+| `reminders` | P3 | `GET/POST/DELETE /v1/me/reminders`, `GET /v1/me/calendar`, `GET /v1/me/dashboard`, reminder generation/rescheduling/cancellation, `dedupe_key` enforcement |
+| `notifications` | P3 | `GET /v1/me/notifications`, `unread-count`, `read`, `read-all`, preference matrix, delivery tracking, `EmailProvider` abstraction |
+| `admin` | P1–P4 | P1: manual opportunity create/edit/approve/reject; P2: review queue, source CRUD/run/test, extraction failure views; P4: merge duplicates, reports resolution, categories CRUD, audit-log viewer, basic analytics, `audit_logs` writer |
+| `analytics` | P4 | Lightweight `events` ingestion (e.g., `"Was this wrong?"` eligibility feedback) & aggregate queries for `/v1/admin/analytics` |
+
+### Ingestion Subsystem (`app/ingestion/` — Phase 2)
+- `fetcher.py`: Centralized `FetchContext` wrapping `httpx` with DNS-pre-validated SSRF guard (IPv4/IPv6 private/loopback/link-local/CGNAT/metadata blocklist, max 3 hops re-validated, port 80/443 only, size cap 5 MB HTML), `robots.txt` 24 h cache, per-source token bucket rate limiting, conditional `ETag`/`If-Modified-Since`. Never called from API request handlers.
+- `connectors/`: `SourceConnector` protocol + registry (`rss_generic.py`, `json_api_generic.py`, `html_selector.py`, `manual_admin.py`).
+- `extract/`: BeautifulSoup `lxml` text sanitizer, Unicode NFKC normalizer, `dates.py` (`dateparser` IST day-first + ambiguity detection), `eligibility.py` (YAML phrase dictionaries + alias maps in `rules/`), `fields.py` (skills RapidFuzz ≥ 90, compensation, mode, scam heuristics).
+- `dedupe.py`: Canonical URL normalization (strip UTM/fragments/trailing slash), `content_hash`, RapidFuzz title+org+deadline fuzzy duplicate flagging.
+- `confidence.py`: Per-field and weighted overall confidence scoring (`0.6 * min(critical) + 0.4 * mean(all)`).
+- `pipeline.py`: Orchestrates idempotent stages recorded in `opportunity_raw_items` and `extraction_jobs`, routing all discoveries to `pending_verification`.
+
+### Background Workers (`app/workers/` — Phase 2 & 3)
+- Queues: `notify` (highest priority: `dispatch_due_reminders`, `send_email`, `retry_failed_notifications`), `default` (`detect_expired_opportunities`, `match_user`, `match_opportunity`, `schedule_reminders_backfill`, `cleanup_old_data`, `heartbeat`), `ingest` (`schedule_due_sources`, `fetch_source`, `extract_item`, `validate_urls`, `detect_duplicates`, `score_and_route`).
+- Config: `acks_late=True`, `task_reject_on_worker_lost=True`, `worker_prefetch_multiplier=1`, no result backend (state in PostgreSQL).
+
+---
+
+## 3. Frontend Architecture (`frontend/src/`)
+
+- **Stack:** React 18+, TypeScript (`strict: true`), Vite, Tailwind CSS, shadcn/ui, React Router (data router), TanStack Query, React Hook Form + Zod, Firebase Client SDK.
+- **State split:**
+  - Server state: TanStack Query (`queryKeys` factory per resource, optimistic updates with rollback on save/tracker mutations).
+  - Auth/Theme state: lightweight React Contexts (`AuthProvider` tracking Firebase user + `/v1/auth/sync` state; `ThemeProvider` toggling `class="dark"` on `<html>` + `localStorage`).
+- **API Client (`src/lib/apiClient.ts`):** Injects fresh `getIdToken()`, unwraps `{error}` envelope, handles 401 by forcing one token refresh then signing out cleanly. Types generated from FastAPI OpenAPI (`openapi-typescript`).
+- **Route Guards:** `RequireAuth`, `RequireOnboarded`, `RequireAdmin` (UX guards only; backend enforces authoritatively).
+- **Responsive Layout:** Desktop left sidebar + top bar; mobile bottom tab bar (`<= 5` items) + filter/detail sheets, tested down to `360 px` width.
+
+---
+
+## 4. Security & Data Boundaries
+
+- **Auth Policy Enforcement:** Automated router-scan test verifies every registered FastAPI route declares an explicit security dependency (`get_current_user`, `get_optional_current_user`, `require_verified`, `require_admin`, or `allow_public`).
+- **Ownership Enforcement:** Every `/v1/me/*` repository requires `user_id` from verified token and returns `404` (never `403`) on missing or non-owned IDs.
+- **XSS Prevention:** All scraped/external text stored and rendered as plain text (no `dangerouslySetInnerHTML`); external apply/source links carry `rel="noopener noreferrer nofollow ugc"` and `target="_blank"`.
+- **Audit Immutability:** App DB role (`app_rw`) granted `INSERT, SELECT` only on `audit_logs`.

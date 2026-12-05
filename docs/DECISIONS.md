@@ -1,0 +1,58 @@
+# DeadlineX — Technical and Product Decisions
+
+This log records all resolved ambiguities from `prd.md`, architectural defaults, and open decisions requiring owner confirmation.
+
+---
+
+## DEC-001: Unverified Email/Password Users May Browse & Onboard
+- **Context:** PRD §10.1 shows email verification before `/auth/sync`, while §15.4 and §14.2 allow unverified users to onboard, save, and track, restricting only email notifications, reports, and submissions.
+- **Decision:** Allow unverified users to call `/v1/auth/sync`, complete onboarding, browse, save, and track (`User` level). Gate `email_verified = true` (`require_verified`) on email delivery, listing reports, and (P1) submissions. Display an unobtrusive verification banner with resend + refresh controls.
+- **Consequence:** Smooth activation flow without losing students before onboarding; email reminders do not fire until verified.
+
+## DEC-002: Initialize `user_profiles` During `POST /v1/auth/sync`
+- **Context:** `user_profiles` holds `timezone`, `reminder_defaults`, and `full_name`. If `user_profiles` didn't exist until onboarding finished, `/v1/me/settings` and `/v1/me/profile` would fail for new users.
+- **Decision:** Make `user_profiles.full_name` nullable in DB (`CHECK (full_name IS NULL OR char_length(full_name) BETWEEN 1 AND 120)`) and upsert a `user_profiles` row atomically during `POST /v1/auth/sync` (pre-filling `full_name` from Firebase `name` claim if present). Onboarding completes (`onboarding_completed_at` set) once `full_name`, `degree`, `branch`, `current_year`, and `graduation_year` are all non-null.
+- **Consequence:** Every authenticated user always has valid profile/settings rows from first login.
+
+## DEC-003: Orthogonal `archived_at` + Explicit Reporting Thresholds
+- **Context:** PRD §9.5 drew `archived` as a status while §12.2 modeled `archived_at TIMESTAMPTZ` separately; report visibility and thresholds were also ambiguous.
+- **Decision:**
+  - Keep `archived_at` as a timestamp column (`verification_status` stays in the 5-value enum). Any non-null `archived_at` hides the opportunity from public APIs and automated jobs.
+  - Report thresholds: `1` verified `scam` report transitions `verification_status` to `'reported'` and hides the item immediately; `1` non-scam report opens an admin report item while staying `verified`; `>= 2` distinct non-scam open reports transitions `verification_status` to `'reported'` and stays visible with a `"Reported — under review"` badge.
+  - `GET /v1/opportunities` (feed) returns non-archived, non-expired `verified` + non-scam `reported` items. `GET /v1/opportunities/{id}` also returns `expired` (non-archived) items with an expired indicator so Tracker/Calendar/shared links never 404.
+- **Consequence:** Clean separation of archival vs verification history; scam listings are removed immediately without losing normal listings to single false reports.
+
+## DEC-004: Date-Only Deadlines Display & Reminder Fire Time *(Needs Owner Confirmation)*
+- **Context:** Date-only deadlines (`deadline_has_time = false`) are stored as `23:59:59 Asia/Kolkata` (`18:29:59 UTC`). Subtracting 1/3/7 days directly from `23:59:59 IST` would fire reminder emails at `23:59:59 IST` (midnight).
+- **Decision (Proposed):**
+  1. When `deadline_has_time = false`, display the canonical `Asia/Kolkata` calendar date (e.g., `"20 Dec 2026 (EOD IST)"`) across all timezones while calculating `days_remaining` from exact `deadline_at - now()`.
+  2. For date-only deadlines (`deadline_has_time = false`) and whole-day offsets (`offset_minutes % 1440 == 0`, including `0d`, `1d`, `3d`, `7d`), schedule `fire_at` at **`09:00` in the user's local timezone** on `(deadline_local_date - N days)`.
+  3. For exact-time deadlines (`deadline_has_time = true`), compute `deadline_at - timedelta(minutes=offset_minutes)` for `offset > 0`, and `09:00` user-local for `offset == 0` (falling back to `deadline_at - 2 hours` if `deadline_at` is earlier than `09:00` user-local).
+- **Consequence:** Students receive reminders at 9:00 AM instead of 11:59 PM; date-only listings never shift calendar day for users abroad.
+
+## DEC-005: Atomic Claim & `next_retry_at` for Notification Delivery
+- **Context:** PRD Task 15 requires exponential backoff (`1m, 5m, 30m, 3h`) and `skipped_quota` deferral, which were missing from the `notifications` table constraints and worker locking design.
+- **Decision:** Add `'sending'` and `'skipped_quota'` to `notifications.status` CHECK constraint, plus `next_retry_at TIMESTAMPTZ` and `provider_message_id TEXT`. Workers atomically claim notifications via `UPDATE ... WHERE status IN ('pending','failed','skipped_quota') AND (next_retry_at IS NULL OR next_retry_at <= now())` before calling `EmailProvider`. Always enqueue `send_email` *after* `db.commit()`. Use `sha256` for `dedupe_key`.
+- **Consequence:** Zero duplicate emails under concurrent Beat/worker runs, and DB connections are not held open during external SMTP/HTTP calls.
+
+## DEC-006: Persisted `user_opportunity_matches` Starting in Phase 1
+- **Context:** PRD §9.3 requires persisted matches for sorted feeds and notification targeting, while §22 suggested deferring persistence to P1. However, `GET /v1/opportunities?sort=relevance&eligibility=eligible` with keyset cursor pagination requires SQL-sortable scores.
+- **Decision:** Persist `user_opportunity_matches` from Phase 1. Recompute synchronously on profile/skills update and opportunity publish while catalog/user counts are small; move large fan-out recomputations to Celery in Phase 3.
+- **Consequence:** Fast SQL keyset pagination (< 50 ms) with exact eligibility filtering and no P1 schema/query rewrite.
+
+## DEC-007: Immediate Hard Account Deletion & Audit Log Safety
+- **Context:** PRD §17.4 mentioned both immediate hard delete and an optional 7-day grace period; `audit_logs` has `ON DELETE SET NULL` alongside an `INSERT/SELECT`-only app role.
+- **Decision:** Perform immediate hard delete on `DELETE /v1/me` (revoke Firebase tokens → append PII-free `account_deleted` audit entry → delete `users` row cascading all owned tables including `events` → delete Firebase user). Enforce `audit_logs` immutability via PostgreSQL role privileges (`REVOKE UPDATE, DELETE`) rather than a `BEFORE UPDATE` trigger so `ON DELETE SET NULL` cascades cleanly.
+- **Consequence:** Satisfies AC-19 and DPDP deletion expectations cleanly with zero orphaned PII.
+
+## DEC-008: P0 vs P1 Boundary Enforcement
+- **Decision:** Strictly keep in P1 (excluded from MVP phases 1–4): PDF text extraction (and PyMuPDF license gate), Tesseract OCR, automated periodic deadline-change recheck (`recheck_upcoming_deadlines`), user opportunity submissions API/UI (`opportunity_submissions` table created in baseline schema only), Telegram notifications, weekly digest emails, new-match push alerts, and quiet hours.
+- **Kept in P0:** Admin-initiated deadline-change reminder rescheduling & notification (AC-13), basic admin analytics counts + `"Was this wrong?"` eligibility feedback event (`events` table), `rss_generic` + `json_api_generic` + `html_selector` (1–2 HTML sources) + `manual_admin`, dark mode via CSS variables.
+
+## DEC-009: Open Decisions Requiring Owner Approval
+1. **Email Provider & Sending Domain (Needed in Phase 3):** Confirm **Resend** (free tier) vs **SMTP/Brevo** for alpha/production, and whether you have/will purchase a sending domain (~₹500–1,000/yr) for SPF/DKIM/DMARC. (Local dev uses **Mailpit** at `$0`.)
+2. **Always-On Worker Hosting (Needed in Phase 4 Deployment):** Confirm target free-tier/alpha strategy for Celery Beat + Worker (e.g., single combined container + external healthcheck ping for alpha, vs small always-on VM ~$5–15/mo for launch).
+3. **First 3–6 Discovery Sources (Needed in Phase 2):** Approve the specific initial Indian internship/hackathon/scholarship RSS feeds, public APIs, and 1–2 HTML pages whose `robots.txt` and Terms of Service permit indexing.
+4. **Date-Only Reminder Fire Time (DEC-004):** Confirm whether `7d/3d/1d` reminders for date-only deadlines should fire at `09:00` user-local (recommended) or literally `23:59:59 IST`.
+5. **Legal / Age Policy Wording (Needed in Phase 4 Launch):** Confirm `17+` vs `18+` age confirmation wording and grievance contact email for Privacy Policy & Terms (DPDP Act 2023 readiness).
+6. **Admin Promotion Mechanism (Phase 1):** Confirm bootstrapping the initial admin user via a dedicated CLI command (`python -m app.cli promote-admin <email>`) rather than any HTTP endpoint.
