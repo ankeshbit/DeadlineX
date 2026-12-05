@@ -15,6 +15,7 @@ DEGREE_VALUES: tuple[str, ...] = ("btech", "be", "bca", "mca", "bsc", "msc", "mb
 WORK_MODE_PREF_VALUES: tuple[str, ...] = ("remote", "onsite", "hybrid", "any")
 REQUIRED_ONBOARDING_FIELDS: tuple[str, ...] = (
     "full_name",
+    "college",
     "degree",
     "branch",
     "current_year",

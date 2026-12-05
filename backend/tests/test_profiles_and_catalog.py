@@ -169,6 +169,7 @@ def test_profile_progressive_onboarding_partial_updates_and_db_persistence(
     assert initial_data["onboarding_status"]["completion_percentage"] == 0
     assert initial_data["onboarding_status"]["missing_required_fields"] == [
         "full_name",
+        "college",
         "degree",
         "branch",
         "current_year",
@@ -197,9 +198,10 @@ def test_profile_progressive_onboarding_partial_updates_and_db_persistence(
     assert s1_data["branch"] == "cse"
     assert s1_data["onboarding_step"] == 1
     assert s1_data["onboarding_completed"] is False
-    assert s1_data["onboarding_status"]["completion_percentage"] == 60
+    assert s1_data["onboarding_status"]["completion_percentage"] == 67
     assert s1_data["onboarding_status"]["completed_required_fields"] == [
         "full_name",
+        "college",
         "degree",
         "branch",
     ]
@@ -287,6 +289,132 @@ def test_profile_progressive_onboarding_partial_updates_and_db_persistence(
         assert db_profile.college == "IIIT Hyderabad"
         assert db_profile.branch is None
         assert db_profile.work_mode_pref == "any"
+        assert db_profile.onboarding_completed_at is None
+
+
+def test_college_required_for_onboarding_completion(
+    test_env: tuple[TestClient, StubTokenVerifier, dict[str, list]],
+    test_settings: Settings,
+) -> None:
+    client, verifier, tracker = test_env
+    synced = _register_and_sync(
+        client,
+        verifier,
+        tracker,
+        token="tok-college-req",
+        name=None,
+    )
+    headers = {"Authorization": "Bearer tok-college-req"}
+    valid_grad_year = utcnow().year + 1
+
+    # Populate all required fields EXCEPT college -> must remain incomplete at 83%.
+    without_college = client.patch(
+        "/v1/me/profile",
+        headers=headers,
+        json={
+            "full_name": "Priya Nair",
+            "degree": "btech",
+            "branch": "ece",
+            "current_year": 2,
+            "graduation_year": valid_grad_year,
+            "preferred_locations": ["Chennai"],
+        },
+    )
+    assert without_college.status_code == 200
+    wc_data = without_college.json()
+    assert wc_data["college"] is None
+    assert wc_data["onboarding_completed"] is False
+    assert wc_data["onboarding_completed_at"] is None
+    assert wc_data["onboarding_status"]["is_complete"] is False
+    assert wc_data["onboarding_status"]["completed_required_fields"] == [
+        "full_name",
+        "degree",
+        "branch",
+        "current_year",
+        "graduation_year",
+    ]
+    assert wc_data["onboarding_status"]["missing_required_fields"] == ["college"]
+    assert wc_data["onboarding_status"]["completion_percentage"] == 83
+
+    # Both /v1/me/profile and /v1/me/onboarding agree while incomplete.
+    profile_get = client.get("/v1/me/profile", headers=headers)
+    onboarding_get = client.get("/v1/me/onboarding", headers=headers)
+    assert profile_get.status_code == 200
+    assert onboarding_get.status_code == 200
+    assert onboarding_get.json() == profile_get.json()["onboarding_status"]
+    assert onboarding_get.json()["is_complete"] is False
+    assert onboarding_get.json()["missing_required_fields"] == ["college"]
+    assert onboarding_get.json()["completion_percentage"] == 83
+
+    # Adding college completes onboarding while preserving existing fields.
+    added_college = client.patch(
+        "/v1/me/profile",
+        headers=headers,
+        json={"college": "  NIT   Trichy  "},
+    )
+    assert added_college.status_code == 200
+    ac_data = added_college.json()
+    assert ac_data["college"] == "NIT Trichy"
+    assert ac_data["full_name"] == "Priya Nair"
+    assert ac_data["degree"] == "btech"
+    assert ac_data["branch"] == "ece"
+    assert ac_data["current_year"] == 2
+    assert ac_data["graduation_year"] == valid_grad_year
+    assert ac_data["preferred_locations"] == ["Chennai"]
+    assert ac_data["onboarding_completed"] is True
+    assert ac_data["onboarding_completed_at"] is not None
+    assert ac_data["onboarding_status"]["is_complete"] is True
+    assert ac_data["onboarding_status"]["missing_required_fields"] == []
+    assert ac_data["onboarding_status"]["completion_percentage"] == 100
+
+    # Both endpoints remain aligned once complete.
+    profile_done = client.get("/v1/me/profile", headers=headers)
+    onboarding_done = client.get("/v1/me/onboarding", headers=headers)
+    assert profile_done.status_code == 200
+    assert onboarding_done.status_code == 200
+    assert onboarding_done.json() == profile_done.json()["onboarding_status"]
+    assert onboarding_done.json()["is_complete"] is True
+
+    # Unrelated partial update preserves college, completion timestamp, and other fields.
+    completed_ts = ac_data["onboarding_completed_at"]
+    unrelated_patch = client.patch(
+        "/v1/me/profile",
+        headers=headers,
+        json={"work_mode_pref": "remote"},
+    )
+    assert unrelated_patch.status_code == 200
+    up_data = unrelated_patch.json()
+    assert up_data["work_mode_pref"] == "remote"
+    assert up_data["college"] == "NIT Trichy"
+    assert up_data["preferred_locations"] == ["Chennai"]
+    assert up_data["onboarding_completed_at"] == completed_ts
+
+    # Clearing college resets onboarding_completed_at and updates both endpoints + DB.
+    cleared_college = client.patch(
+        "/v1/me/profile",
+        headers=headers,
+        json={"college": None},
+    )
+    assert cleared_college.status_code == 200
+    cc_data = cleared_college.json()
+    assert cc_data["college"] is None
+    assert cc_data["onboarding_completed"] is False
+    assert cc_data["onboarding_completed_at"] is None
+    assert cc_data["onboarding_status"]["is_complete"] is False
+    assert cc_data["onboarding_status"]["missing_required_fields"] == ["college"]
+    assert cc_data["onboarding_status"]["completion_percentage"] == 83
+    assert cc_data["work_mode_pref"] == "remote"
+
+    onboarding_after_clear = client.get("/v1/me/onboarding", headers=headers)
+    assert onboarding_after_clear.status_code == 200
+    assert onboarding_after_clear.json() == cc_data["onboarding_status"]
+
+    with session_scope(test_settings) as session:
+        db_profile = session.scalar(
+            select(UserProfile).where(UserProfile.user_id == UUID(synced["id"]))
+        )
+        assert db_profile is not None
+        assert db_profile.college is None
         assert db_profile.onboarding_completed_at is None
 
 
