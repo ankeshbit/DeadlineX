@@ -170,3 +170,193 @@ export interface SettingsPatch {
   email_digest_day?: number | null;
   notification_preferences?: NotificationPreferenceItem[];
 }
+
+export type WorkMode = "remote" | "onsite" | "hybrid";
+export type VerificationStatus =
+  | "pending_verification"
+  | "verified"
+  | "rejected"
+  | "expired"
+  | "reported";
+export type OpportunitySort = "newest" | "deadline" | "relevance";
+export type LinkStatus = "ok" | "broken" | "unchecked";
+
+export interface OpportunityCategoryOut {
+  id: string;
+  slug: string;
+  name: string;
+}
+
+export interface OpportunitySkillOut {
+  id: string;
+  name: string;
+  slug: string;
+  is_required: boolean;
+}
+
+export interface OpportunitySkillInput {
+  skill_id: string;
+  is_required?: boolean;
+}
+
+export interface OpportunityVerificationOut {
+  id: string;
+  actor_user_id: string | null;
+  action: string;
+  from_status: string | null;
+  to_status: string | null;
+  changes: Record<string, unknown> | null;
+  reason: string | null;
+  created_at: string;
+}
+
+export interface OpportunityCardOut {
+  id: string;
+  title: string;
+  organization: string;
+  category: OpportunityCategoryOut;
+  summary: string | null;
+  deadline_at: string | null;
+  deadline_has_time: boolean;
+  days_remaining: number | null;
+  is_expired: boolean;
+  is_rolling: boolean;
+  location: string | null;
+  work_mode: WorkMode | null;
+  eligibility_summary: string | null;
+  verification_status: VerificationStatus;
+  last_verified_at: string | null;
+  published_at: string | null;
+  skills: OpportunitySkillOut[];
+  match: { status: string; score: number } | null;
+  is_saved: boolean;
+}
+
+export interface OpportunityPageOut {
+  items: OpportunityCardOut[];
+  next_cursor: string | null;
+}
+
+export interface OpportunityDetailOut extends OpportunityCardOut {
+  description: string | null;
+  eligibility: Record<string, unknown>;
+  opens_at: string | null;
+  compensation_text: string | null;
+  attributes: Record<string, unknown>;
+  application_url: string;
+  source_url: string;
+  link_status: LinkStatus;
+  version: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AdminOpportunityOut {
+  id: string;
+  title: string;
+  organization: string;
+  organization_normalized: string;
+  category: OpportunityCategoryOut;
+  summary: string | null;
+  description: string | null;
+  eligibility_text: string | null;
+  eligibility: Record<string, unknown>;
+  opens_at: string | null;
+  deadline_at: string | null;
+  deadline_has_time: boolean;
+  is_rolling: boolean;
+  location: string | null;
+  work_mode: WorkMode | null;
+  compensation_text: string | null;
+  attributes: Record<string, unknown>;
+  application_url: string;
+  source_url: string;
+  canonical_url: string | null;
+  verification_status: VerificationStatus;
+  confidence_score: string | null;
+  link_status: LinkStatus;
+  published_at: string | null;
+  last_checked_at: string | null;
+  archived_at: string | null;
+  duplicate_of_id: string | null;
+  version: number;
+  created_by: string | null;
+  updated_by: string | null;
+  created_at: string;
+  updated_at: string;
+  skills: OpportunitySkillOut[];
+}
+
+export interface AdminOpportunityDetailOut extends AdminOpportunityOut {
+  verifications: OpportunityVerificationOut[];
+}
+
+export interface AdminOpportunityListOut {
+  items: AdminOpportunityOut[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+export interface OpportunityCreateIn {
+  category_id: string;
+  title: string;
+  organization: string;
+  description?: string | null;
+  summary?: string | null;
+  eligibility_text?: string | null;
+  opens_at?: string | null;
+  deadline_at?: string | null;
+  deadline_date?: string | null;
+  deadline_has_time?: boolean;
+  is_rolling?: boolean;
+  location?: string | null;
+  work_mode?: WorkMode | null;
+  compensation_text?: string | null;
+  application_url: string;
+  source_url?: string | null;
+  skills?: OpportunitySkillInput[];
+}
+
+export interface OpportunityUpdateIn {
+  version: number;
+  category_id?: string;
+  title?: string;
+  organization?: string;
+  description?: string | null;
+  summary?: string | null;
+  eligibility_text?: string | null;
+  opens_at?: string | null;
+  deadline_at?: string | null;
+  deadline_date?: string | null;
+  deadline_has_time?: boolean;
+  is_rolling?: boolean;
+  location?: string | null;
+  work_mode?: WorkMode | null;
+  compensation_text?: string | null;
+  application_url?: string;
+  source_url?: string;
+  skills?: OpportunitySkillInput[];
+}
+
+export interface OpportunityListParams {
+  q?: string;
+  category?: string[];
+  deadline_within_days?: number;
+  no_deadline?: boolean;
+  location?: string;
+  work_mode?: WorkMode[];
+  skill?: string[];
+  sort?: OpportunitySort;
+  limit?: number;
+  cursor?: string | null;
+}
+
+export interface AdminOpportunityListParams {
+  status?: VerificationStatus | "";
+  q?: string;
+  sort?: "newest" | "deadline" | "confidence";
+  limit?: number;
+  offset?: number;
+}
+

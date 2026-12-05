@@ -3,10 +3,18 @@ import type { ApiErrorDetailItem, ApiErrorEnvelope } from "@/types/api";
 
 export type RequestAuthMode = "required" | "none";
 
+export type QueryParamValue =
+  | string
+  | number
+  | boolean
+  | null
+  | undefined
+  | ReadonlyArray<string | number>;
+
 export interface ApiRequestOptions {
   method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   body?: unknown;
-  query?: Record<string, string | number | boolean | null | undefined>;
+  query?: Record<string, QueryParamValue>;
   auth?: RequestAuthMode;
   signal?: AbortSignal;
 }
@@ -56,13 +64,19 @@ function isErrorEnvelope(payload: unknown): payload is ApiErrorEnvelope {
 function buildUrl(
   baseUrl: string,
   path: string,
-  query?: Record<string, string | number | boolean | null | undefined>,
+  query?: Record<string, QueryParamValue>,
 ): string {
   const normalizedPath = path.startsWith("/") ? path : `/${path}`;
   const url = new URL(`${baseUrl}${normalizedPath}`);
   if (query) {
     for (const [key, value] of Object.entries(query)) {
-      if (value !== undefined && value !== null && String(value) !== "") {
+      if (Array.isArray(value)) {
+        for (const item of value) {
+          if (String(item) !== "") {
+            url.searchParams.append(key, String(item));
+          }
+        }
+      } else if (value !== undefined && value !== null && String(value) !== "") {
         url.searchParams.set(key, String(value));
       }
     }

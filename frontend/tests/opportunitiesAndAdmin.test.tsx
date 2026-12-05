@@ -1,0 +1,317 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { describe, expect, it, vi } from "vitest";
+
+import { createApiClient } from "@/lib/apiClient";
+import type { AuthClient, AuthSessionUser } from "@/lib/firebase";
+import { AdminOpportunitiesPage } from "@/pages/AdminOpportunitiesPage";
+import { OpportunitiesPage } from "@/pages/OpportunitiesPage";
+import { OpportunityDetailPage } from "@/pages/OpportunityDetailPage";
+import { AuthProvider } from "@/providers/AuthProvider";
+import { ThemeProvider } from "@/providers/ThemeProvider";
+import { ToastProvider } from "@/providers/ToastProvider";
+import type { AdminOpportunityDetailOut, MeOut, OpportunityDetailOut } from "@/types/api";
+
+function jsonResp(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+function makeStubAuth(role: "student" | "admin"): AuthClient {
+  const user: AuthSessionUser = {
+    uid: `fb-${role}`,
+    email: `${role}@college.edu.in`,
+    displayName: role === "admin" ? "Admin User" : "Student User",
+    emailVerified: true,
+  };
+  return {
+    onAuthStateChanged(cb) {
+      cb(user);
+      return () => undefined;
+    },
+    getIdToken: async () => `tok-${role}`,
+    signUpWithEmail: vi.fn(),
+    signInWithEmail: vi.fn(),
+    signInWithGoogle: vi.fn(),
+    sendPasswordReset: vi.fn(),
+    verifyPasswordResetCode: vi.fn(),
+    confirmPasswordReset: vi.fn(),
+    resendVerificationEmail: vi.fn(),
+    reloadCurrentUser: vi.fn(),
+    signOut: vi.fn(),
+  };
+}
+
+function makeMe(role: "student" | "admin"): MeOut {
+  return {
+    id: "00000000-0000-0000-0000-000000000099",
+    email: `${role}@college.edu.in`,
+    email_verified: true,
+    role,
+    status: "active",
+    onboarding_completed: true,
+    profile: {
+      full_name: "Test User",
+      college: "NIT Surathkal",
+      degree: "btech",
+      branch: "cse",
+      current_year: 3,
+      graduation_year: 2027,
+      timezone: "Asia/Kolkata",
+      onboarding_step: 4,
+      onboarding_completed_at: "2026-12-05T10:00:00Z",
+    },
+  };
+}
+
+const CAT_INTERNSHIPS = {
+  id: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+  slug: "internships",
+  name: "Internships",
+  sort_order: 1,
+  attribute_schema: null,
+};
+
+function makeAdminOpp(overrides: Partial<AdminOpportunityDetailOut> = {}): AdminOpportunityDetailOut {
+  return {
+    id: "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
+    title: "Backend Intern 2027",
+    organization: "Acme Labs",
+    organization_normalized: "acme labs",
+    category: { id: CAT_INTERNSHIPS.id, slug: "internships", name: "Internships" },
+    summary: "Build FastAPI services.",
+    description: "Detailed backend internship description.",
+    eligibility_text: "Open to B.Tech CSE",
+    eligibility: {},
+    opens_at: null,
+    deadline_at: "2026-12-20T18:29:59Z",
+    deadline_has_time: false,
+    is_rolling: false,
+    location: "Bengaluru",
+    work_mode: "remote",
+    compensation_text: "INR 40,000/month",
+    attributes: {},
+    application_url: "https://example.org/apply",
+    source_url: "https://example.org/apply",
+    canonical_url: "https://example.org/apply",
+    verification_status: "pending_verification",
+    confidence_score: null,
+    link_status: "unchecked",
+    published_at: null,
+    last_checked_at: null,
+    archived_at: null,
+    duplicate_of_id: null,
+    version: 1,
+    created_by: null,
+    updated_by: null,
+    created_at: "2026-12-05T10:00:00Z",
+    updated_at: "2026-12-05T10:00:00Z",
+    skills: [],
+    verifications: [
+      {
+        id: "cccccccc-cccc-cccc-cccc-cccccccccccc",
+        actor_user_id: null,
+        action: "created",
+        from_status: null,
+        to_status: "pending_verification",
+        changes: null,
+        reason: null,
+        created_at: "2026-12-05T10:00:00Z",
+      },
+    ],
+    ...overrides,
+  };
+}
+
+describe("Opportunities student feed and Admin publishing UI", () => {
+  it("supports admin create, edit, and approve flow", async () => {
+    let storedOpp = makeAdminOpp();
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = (init?.method ?? "GET").toUpperCase();
+
+      if (url.endsWith("/v1/auth/sync")) {
+        return jsonResp({
+          id: "00000000-0000-0000-0000-000000000099",
+          email: "admin@college.edu.in",
+          email_verified: true,
+          role: "admin",
+          onboarding_completed: true,
+        });
+      }
+      if (url.endsWith("/v1/me")) return jsonResp(makeMe("admin"));
+      if (url.endsWith("/v1/categories")) return jsonResp({ items: [CAT_INTERNSHIPS] });
+      if (url.includes("/v1/skills")) return jsonResp({ items: [], total: 0, limit: 12, offset: 0 });
+      if (url.includes("/v1/admin/opportunities/") && url.endsWith("/approve") && method === "POST") {
+        storedOpp = {
+          ...storedOpp,
+          verification_status: "verified",
+          published_at: "2026-12-05T12:00:00Z",
+          version: storedOpp.version + 1,
+        };
+        return jsonResp(storedOpp);
+      }
+      if (url.includes("/v1/admin/opportunities/") && method === "GET") {
+        return jsonResp(storedOpp);
+      }
+      if (url.includes("/v1/admin/opportunities") && method === "GET") {
+        return jsonResp({ items: [storedOpp], total: 1, limit: 50, offset: 0 });
+      }
+      if (url.endsWith("/v1/admin/opportunities") && method === "POST") {
+        const body = JSON.parse(String(init?.body ?? "{}")) as { title: string; organization: string };
+        storedOpp = makeAdminOpp({ title: body.title, organization: body.organization });
+        return jsonResp(storedOpp, 201);
+      }
+      return jsonResp({ error: { code: "not_found", message: url } }, 404);
+    });
+
+    const client = createApiClient({
+      baseUrl: "http://localhost:8000",
+      fetchFn: fetchMock,
+      getToken: async () => "tok-admin",
+    });
+
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <ThemeProvider>
+          <ToastProvider>
+            <AuthProvider authClient={makeStubAuth("admin")} client={client}>
+              <MemoryRouter initialEntries={["/admin"]}>
+                <Routes>
+                  <Route path="/admin" element={<AdminOpportunitiesPage />} />
+                </Routes>
+              </MemoryRouter>
+            </AuthProvider>
+          </ToastProvider>
+        </ThemeProvider>
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText("Backend Intern 2027")).toBeInTheDocument();
+
+    // Open create form, create opportunity, then approve it.
+    fireEvent.click(screen.getByRole("button", { name: /New opportunity/i }));
+    fireEvent.change(screen.getByLabelText(/Title/i), { target: { value: "Cloud Intern 2027" } });
+    fireEvent.change(screen.getByLabelText(/Organization/i), { target: { value: "Nimbus Labs" } });
+    fireEvent.change(screen.getByLabelText(/Application URL/i), {
+      target: { value: "https://example.org/nimbus" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Create opportunity" }));
+
+    await waitFor(() => {
+      const postCall = fetchMock.mock.calls.find(
+        ([url, init]) => String(url).endsWith("/v1/admin/opportunities") && init?.method === "POST",
+      );
+      expect(postCall).toBeDefined();
+    });
+
+    const approveBtn = await screen.findByRole("button", { name: /Approve & Publish/i });
+    fireEvent.click(approveBtn);
+
+    await waitFor(() => {
+      const approveCall = fetchMock.mock.calls.find(([url]) => String(url).endsWith("/approve"));
+      expect(approveCall).toBeDefined();
+    });
+  });
+
+  it("renders student feed with cursor load-more and opportunity detail page", async () => {
+    const page1Card = {
+      id: "dddddddd-dddd-dddd-dddd-dddddddddddd",
+      title: "Verified Hackathon 2027",
+      organization: "OpenDev",
+      category: { id: CAT_INTERNSHIPS.id, slug: "hackathons", name: "Hackathons" },
+      summary: "48h coding event.",
+      deadline_at: "2026-12-20T18:29:59Z",
+      deadline_has_time: false,
+      days_remaining: 15,
+      is_expired: false,
+      is_rolling: false,
+      location: "Bengaluru",
+      work_mode: "remote" as const,
+      eligibility_summary: "All college students",
+      verification_status: "verified" as const,
+      last_verified_at: "2026-12-05T10:00:00Z",
+      published_at: "2026-12-05T10:00:00Z",
+      skills: [],
+      match: null,
+      is_saved: false,
+    };
+    const detailData: OpportunityDetailOut = {
+      ...page1Card,
+      description: "Full hackathon rules and timeline.",
+      eligibility: {},
+      opens_at: null,
+      compensation_text: "INR 1,00,000 prize pool",
+      attributes: {},
+      application_url: "https://example.org/hack/apply",
+      source_url: "https://example.org/hack",
+      link_status: "ok",
+      version: 1,
+      created_at: "2026-12-05T10:00:00Z",
+      updated_at: "2026-12-05T10:00:00Z",
+    };
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/v1/auth/sync")) {
+        return jsonResp({
+          id: "00000000-0000-0000-0000-000000000099",
+          email: "student@college.edu.in",
+          email_verified: true,
+          role: "student",
+          onboarding_completed: true,
+        });
+      }
+      if (url.endsWith("/v1/me")) return jsonResp(makeMe("student"));
+      if (url.endsWith("/v1/categories")) return jsonResp({ items: [CAT_INTERNSHIPS] });
+      if (url.includes(`/v1/opportunities/${page1Card.id}`)) return jsonResp(detailData);
+      if (url.includes("cursor=cur-2")) {
+        return jsonResp({
+          items: [{ ...page1Card, id: "eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee", title: "Page 2 Opp" }],
+          next_cursor: null,
+        });
+      }
+      if (url.includes("/v1/opportunities")) {
+        return jsonResp({ items: [page1Card], next_cursor: "cur-2" });
+      }
+      return jsonResp({ error: { code: "not_found", message: url } }, 404);
+    });
+
+    const client = createApiClient({
+      baseUrl: "http://localhost:8000",
+      fetchFn: fetchMock,
+      getToken: async () => "tok-student",
+    });
+
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <ThemeProvider>
+          <ToastProvider>
+            <AuthProvider authClient={makeStubAuth("student")} client={client}>
+              <MemoryRouter initialEntries={["/opportunities"]}>
+                <Routes>
+                  <Route path="/opportunities" element={<OpportunitiesPage />} />
+                  <Route path="/opportunities/:id" element={<OpportunityDetailPage />} />
+                </Routes>
+              </MemoryRouter>
+            </AuthProvider>
+          </ToastProvider>
+        </ThemeProvider>
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText("Verified Hackathon 2027")).toBeInTheDocument();
+    expect(screen.getByText(/20 Dec 2026 \(EOD IST\)/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Load more" }));
+    expect(await screen.findByText("Page 2 Opp")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("link", { name: "Verified Hackathon 2027" }));
+    expect(await screen.findByText("Full hackathon rules and timeline.")).toBeInTheDocument();
+    const applyLink = screen.getByRole("link", { name: /Apply on official site/i });
+    expect(applyLink).toHaveAttribute("rel", "noopener noreferrer nofollow ugc");
+  });
+});

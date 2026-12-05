@@ -443,6 +443,6 @@ describe("Authentication pages and RouteGuards", () => {
       </QueryClientProvider>,
     );
 
-    expect(await screen.findByText("Administrator Workspace")).toBeInTheDocument();
+    expect(await screen.findByText("Admin Opportunities")).toBeInTheDocument();
   });
 });

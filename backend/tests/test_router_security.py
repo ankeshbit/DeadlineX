@@ -131,6 +131,14 @@ def test_route_security_assignments_match_architecture() -> None:
     assert get_current_user in route_deps[("GET", "/v1/me/settings")]
     assert get_current_user in route_deps[("PATCH", "/v1/me/settings")]
     assert get_current_user in route_deps[("GET", "/v1/skills")]
+    assert get_optional_current_user in route_deps[("GET", "/v1/opportunities")]
+    assert get_optional_current_user in route_deps[("GET", "/v1/opportunities/{opportunity_id}")]
+    assert require_admin in route_deps[("GET", "/v1/admin/opportunities")]
+    assert require_admin in route_deps[("GET", "/v1/admin/opportunities/{opportunity_id}")]
+    assert require_admin in route_deps[("POST", "/v1/admin/opportunities")]
+    assert require_admin in route_deps[("PATCH", "/v1/admin/opportunities/{opportunity_id}")]
+    assert require_admin in route_deps[("POST", "/v1/admin/opportunities/{opportunity_id}/approve")]
+    assert require_admin in route_deps[("POST", "/v1/admin/opportunities/{opportunity_id}/reject")]
 
 
 def test_require_firebase_claims_cannot_be_used_on_arbitrary_routes() -> None:

@@ -1,0 +1,78 @@
+"""Public and student-facing HTTP endpoints for verified opportunity discovery."""
+
+from typing import Annotated
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, Query, Request
+from sqlalchemy.orm import Session
+
+from app.core.config import Settings, get_settings
+from app.core.db import get_db
+from app.core.security import get_optional_current_user
+from app.modules.opportunities.schemas import (
+    OpportunityDetailOut,
+    OpportunityPageOut,
+    OpportunitySortLiteral,
+)
+from app.modules.opportunities.service import (
+    get_public_opportunity_detail,
+    list_public_opportunities,
+)
+from app.modules.users.models import User
+
+router = APIRouter(prefix="/v1/opportunities", tags=["opportunities"])
+
+
+def _merge_list_param(request: Request, name: str, values: list[str] | None) -> list[str] | None:
+    """Support both ?key=val and ?key[]=val array query parameter formats."""
+    combined = list(values or [])
+    combined.extend(request.query_params.getlist(f"{name}[]"))
+    return combined or None
+
+
+@router.get("", response_model=OpportunityPageOut)
+def read_opportunities(
+    request: Request,
+    _optional_user: Annotated[User | None, Depends(get_optional_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+    settings: Annotated[Settings, Depends(get_settings)],
+    q: Annotated[str | None, Query(max_length=200)] = None,
+    category: Annotated[list[str] | None, Query()] = None,
+    deadline_from: Annotated[str | None, Query(max_length=64)] = None,
+    deadline_to: Annotated[str | None, Query(max_length=64)] = None,
+    deadline_within_days: Annotated[int | None, Query(ge=1, le=365)] = None,
+    no_deadline: Annotated[bool, Query()] = False,
+    location: Annotated[str | None, Query(max_length=120)] = None,
+    work_mode: Annotated[list[str] | None, Query()] = None,
+    skill: Annotated[list[str] | None, Query()] = None,
+    sort: Annotated[OpportunitySortLiteral, Query()] = "newest",
+    limit: Annotated[int, Query(ge=1, le=50)] = 20,
+    cursor: Annotated[str | None, Query(max_length=2048)] = None,
+) -> OpportunityPageOut:
+    """Browse and filter verified, unexpired, non-archived opportunities."""
+    return list_public_opportunities(
+        db,
+        settings=settings,
+        q=q,
+        categories=_merge_list_param(request, "category", category),
+        deadline_from=deadline_from,
+        deadline_to=deadline_to,
+        deadline_within_days=deadline_within_days,
+        no_deadline=no_deadline,
+        location=location,
+        work_modes=_merge_list_param(request, "work_mode", work_mode),
+        skills=_merge_list_param(request, "skill", skill),
+        sort=sort,
+        limit=limit,
+        cursor=cursor,
+    )
+
+
+@router.get("/{opportunity_id}", response_model=OpportunityDetailOut)
+def read_opportunity_detail(
+    opportunity_id: UUID,
+    _optional_user: Annotated[User | None, Depends(get_optional_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+) -> OpportunityDetailOut:
+    """Fetch detailed information for a verified, non-scam reported, or expired opportunity."""
+    return get_public_opportunity_detail(db, opportunity_id=opportunity_id)

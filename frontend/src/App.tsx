@@ -8,12 +8,14 @@ import {
 } from "@/components/auth/RouteGuards";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
-import { AdminShellPage } from "@/pages/AdminShellPage";
+import { AdminOpportunitiesPage } from "@/pages/AdminOpportunitiesPage";
 import { AppHomePage } from "@/pages/AppHomePage";
 import { ForgotPasswordPage } from "@/pages/ForgotPasswordPage";
 import { LandingPage } from "@/pages/LandingPage";
 import { LoginPage } from "@/pages/LoginPage";
 import { OnboardingPage } from "@/pages/OnboardingPage";
+import { OpportunitiesPage } from "@/pages/OpportunitiesPage";
+import { OpportunityDetailPage } from "@/pages/OpportunityDetailPage";
 import { ProfilePage } from "@/pages/ProfilePage";
 import { ResetPasswordPage } from "@/pages/ResetPasswordPage";
 import { SettingsPage } from "@/pages/SettingsPage";
@@ -62,10 +64,12 @@ export function AppRoutes() {
 
       <Route element={<RequireOnboarded />}>
         <Route path="/app" element={<AppHomePage />} />
+        <Route path="/opportunities" element={<OpportunitiesPage />} />
+        <Route path="/opportunities/:id" element={<OpportunityDetailPage />} />
       </Route>
 
       <Route element={<RequireAdmin />}>
-        <Route path="/admin" element={<AdminShellPage />} />
+        <Route path="/admin" element={<AdminOpportunitiesPage />} />
       </Route>
 
       <Route path="*" element={<NotFoundPage />} />

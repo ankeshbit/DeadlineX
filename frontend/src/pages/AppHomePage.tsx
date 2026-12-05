@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { CheckCircle2, Settings, User } from "lucide-react";
+import { Briefcase, CheckCircle2, Settings, User } from "lucide-react";
 import { Link } from "react-router-dom";
 
 import { AppShell } from "@/components/common/AppShell";
@@ -35,6 +35,23 @@ export function AppHomePage() {
             Onboarding complete
           </Badge>
         </div>
+
+        <Card>
+          <CardContent className="flex flex-wrap items-center justify-between gap-3 pt-6">
+            <div>
+              <h2 className="text-base font-semibold">Explore Verified Opportunities</h2>
+              <p className="text-sm text-muted-foreground">
+                Browse internships, hackathons, and scholarships verified by DeadlineX admins.
+              </p>
+            </div>
+            <Button asChild>
+              <Link to="/opportunities">
+                <Briefcase className="h-4 w-4" />
+                Browse Opportunities
+              </Link>
+            </Button>
+          </CardContent>
+        </Card>
 
         <div className="grid gap-4 sm:grid-cols-2">
           <Card>

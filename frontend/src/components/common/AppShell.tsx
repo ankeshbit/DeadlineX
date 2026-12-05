@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from "react";
 import {
+  Briefcase,
   Compass,
   LogOut,
   Menu,
@@ -34,7 +35,10 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   const navItems: NavItem[] = [
     ...(account?.onboarding_completed
-      ? [{ to: "/app", label: "Overview", icon: Compass }]
+      ? [
+          { to: "/app", label: "Overview", icon: Compass },
+          { to: "/opportunities", label: "Opportunities", icon: Briefcase },
+        ]
       : [{ to: "/onboarding", label: "Onboarding", icon: Sparkles }]),
     { to: "/profile", label: "Profile", icon: User },
     { to: "/settings", label: "Settings", icon: Settings },

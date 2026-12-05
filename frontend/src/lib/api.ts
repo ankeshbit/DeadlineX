@@ -1,10 +1,19 @@
 import { apiClient, type ApiClient } from "@/lib/apiClient";
 import type {
+  AdminOpportunityDetailOut,
+  AdminOpportunityListOut,
+  AdminOpportunityListParams,
+  AdminOpportunityOut,
   AuthSyncOut,
   CategoryListOut,
   FilterMetaOut,
   MeOut,
   OnboardingStatusOut,
+  OpportunityCreateIn,
+  OpportunityDetailOut,
+  OpportunityListParams,
+  OpportunityPageOut,
+  OpportunityUpdateIn,
   ProfileOut,
   ProfilePatch,
   SettingsOut,
@@ -22,6 +31,11 @@ export const queryKeys = {
   categories: ["categories"] as const,
   filtersMeta: ["filtersMeta"] as const,
   skills: (q: string, limit = 15) => ["skills", q, limit] as const,
+  opportunities: (params: OpportunityListParams) => ["opportunities", params] as const,
+  opportunityDetail: (id: string) => ["opportunityDetail", id] as const,
+  adminOpportunities: (params: AdminOpportunityListParams) =>
+    ["adminOpportunities", params] as const,
+  adminOpportunityDetail: (id: string) => ["adminOpportunityDetail", id] as const,
 };
 
 export function createDeadlineXApi(client: ApiClient) {
@@ -60,6 +74,75 @@ export function createDeadlineXApi(client: ApiClient) {
 
     getFiltersMeta: (): Promise<FilterMetaOut> =>
       client.request<FilterMetaOut>("/v1/filters/meta", { auth: "none" }),
+
+    listOpportunities: (params: OpportunityListParams = {}): Promise<OpportunityPageOut> =>
+      client.request<OpportunityPageOut>("/v1/opportunities", {
+        auth: "none",
+        query: {
+          q: params.q,
+          category: params.category,
+          deadline_within_days: params.deadline_within_days,
+          no_deadline: params.no_deadline ? true : undefined,
+          location: params.location,
+          work_mode: params.work_mode,
+          skill: params.skill,
+          sort: params.sort,
+          limit: params.limit,
+          cursor: params.cursor,
+        },
+      }),
+
+    getOpportunityDetail: (id: string): Promise<OpportunityDetailOut> =>
+      client.request<OpportunityDetailOut>(`/v1/opportunities/${id}`, { auth: "none" }),
+
+    listAdminOpportunities: (
+      params: AdminOpportunityListParams = {},
+    ): Promise<AdminOpportunityListOut> =>
+      client.request<AdminOpportunityListOut>("/v1/admin/opportunities", {
+        query: {
+          status: params.status || undefined,
+          q: params.q,
+          sort: params.sort,
+          limit: params.limit,
+          offset: params.offset,
+        },
+      }),
+
+    getAdminOpportunityDetail: (id: string): Promise<AdminOpportunityDetailOut> =>
+      client.request<AdminOpportunityDetailOut>(`/v1/admin/opportunities/${id}`),
+
+    createAdminOpportunity: (payload: OpportunityCreateIn): Promise<AdminOpportunityOut> =>
+      client.request<AdminOpportunityOut>("/v1/admin/opportunities", {
+        method: "POST",
+        body: payload,
+      }),
+
+    updateAdminOpportunity: (
+      id: string,
+      payload: OpportunityUpdateIn,
+    ): Promise<AdminOpportunityOut> =>
+      client.request<AdminOpportunityOut>(`/v1/admin/opportunities/${id}`, {
+        method: "PATCH",
+        body: payload,
+      }),
+
+    approveAdminOpportunity: (
+      id: string,
+      payload: { version: number; note?: string | null },
+    ): Promise<AdminOpportunityOut> =>
+      client.request<AdminOpportunityOut>(`/v1/admin/opportunities/${id}/approve`, {
+        method: "POST",
+        body: payload,
+      }),
+
+    rejectAdminOpportunity: (
+      id: string,
+      payload: { version: number; reason: string },
+    ): Promise<AdminOpportunityOut> =>
+      client.request<AdminOpportunityOut>(`/v1/admin/opportunities/${id}/reject`, {
+        method: "POST",
+        body: payload,
+      }),
   };
 }
 
