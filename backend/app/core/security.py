@@ -187,14 +187,36 @@ def _extract_bearer_token(authorization: str | None, *, required: bool) -> str |
     return parts[1].strip()
 
 
+def _verify_request_token(
+    request: Request,
+    verifier: TokenVerifier,
+    token: str,
+) -> VerifiedFirebaseClaims:
+    """Verify a Firebase ID token with check_revoked=True, cached per HTTP request."""
+    cache: dict[tuple[int, str], VerifiedFirebaseClaims] | None = getattr(
+        request.state, "_verified_firebase_claims", None
+    )
+    cache_key = (id(verifier), token)
+    if cache is not None and cache_key in cache:
+        return cache[cache_key]
+
+    claims = verifier.verify_id_token(token, check_revoked=True)
+    if cache is None:
+        cache = {}
+        request.state._verified_firebase_claims = cache
+    cache[cache_key] = claims
+    return claims
+
+
 def require_firebase_claims(
+    request: Request,
     verifier: Annotated[TokenVerifier, Depends(get_token_verifier)],
     authorization: Annotated[str | None, Header()] = None,
 ) -> VerifiedFirebaseClaims:
-    """Verify a required Firebase Bearer token without requiring a DB user row yet."""
+    """Verify a required Firebase Bearer token (with revocation check) before DB lookup."""
     token = _extract_bearer_token(authorization, required=True)
     assert token is not None
-    return verifier.verify_id_token(token, check_revoked=False)
+    return _verify_request_token(request, verifier, token)
 
 
 def _resolve_active_db_user(
@@ -216,16 +238,17 @@ def get_current_user(
 
 
 def get_optional_current_user(
+    request: Request,
     verifier: Annotated[TokenVerifier, Depends(get_token_verifier)],
     db: Annotated[Session, Depends(get_db)],
     authorization: Annotated[str | None, Header()] = None,
 ) -> User | None:
-    """Allow anonymous requests; validate Bearer token strictly whenever provided."""
+    """Allow anonymous requests; validate Bearer token (with revocation check) when provided."""
     token = _extract_bearer_token(authorization, required=False)
     if token is None:
         return None
 
-    claims = verifier.verify_id_token(token, check_revoked=False)
+    claims = _verify_request_token(request, verifier, token)
     return _resolve_active_db_user(db, claims)
 
 
@@ -242,15 +265,9 @@ def require_verified(
 
 
 def require_admin(
-    verifier: Annotated[TokenVerifier, Depends(get_token_verifier)],
-    db: Annotated[Session, Depends(get_db)],
-    authorization: Annotated[str | None, Header()] = None,
+    user: Annotated[User, Depends(get_current_user)],
 ) -> User:
-    """Enforce administrator authorization against PostgreSQL users.role with revocation check."""
-    token = _extract_bearer_token(authorization, required=True)
-    assert token is not None
-    claims = verifier.verify_id_token(token, check_revoked=True)
-    user = _resolve_active_db_user(db, claims)
+    """Enforce administrator authorization against PostgreSQL users.role."""
     if user.role != "admin":
         raise ForbiddenError("Administrator privileges required", code="forbidden")
     return user
