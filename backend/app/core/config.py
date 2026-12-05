@@ -27,6 +27,10 @@ class Settings(BaseSettings):
     database_direct_url: str = (
         "postgresql+psycopg://deadlinex:deadlinex_dev_password@localhost:5432/deadlinex"
     )
+    db_pool_size: int = Field(default=5, ge=1, le=50)
+    db_max_overflow: int = Field(default=5, ge=0, le=50)
+    db_pool_recycle: int = Field(default=300, ge=30)
+    db_echo: bool = False
     redis_url: str = "redis://localhost:6379/0"
 
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
@@ -44,7 +48,9 @@ class Settings(BaseSettings):
     resend_api_key: str | None = None
 
     @field_validator(
-        "firebase_auth_emulator_host", "firebase_service_account_base64", mode="before"
+        "firebase_auth_emulator_host",
+        "firebase_service_account_base64",
+        mode="before",
     )
     @classmethod
     def _empty_str_to_none(cls, value: object) -> object:

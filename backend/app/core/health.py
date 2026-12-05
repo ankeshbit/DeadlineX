@@ -4,12 +4,13 @@ import logging
 from collections.abc import Callable
 from typing import Annotated, Literal
 
-import psycopg
 from fastapi import APIRouter, Depends, Response, status
 from pydantic import BaseModel
 from redis import Redis
+from sqlalchemy import text
 
 from app.core.config import Settings, get_settings
+from app.core.db import get_engine
 
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["health"])
@@ -38,12 +39,11 @@ class ReadinessResponse(BaseModel):
 
 
 def check_postgres(settings: Settings) -> bool:
-    """Verify PostgreSQL connectivity via a lightweight SELECT 1 query."""
+    """Verify PostgreSQL connectivity via the SQLAlchemy engine."""
     try:
-        with psycopg.connect(settings.sqlalchemy_psycopg_dsn, connect_timeout=3) as conn:
-            with conn.cursor() as cur:
-                cur.execute("SELECT 1")
-                cur.fetchone()
+        engine = get_engine(settings)
+        with engine.connect() as conn:
+            conn.execute(text("SELECT 1"))
         return True
     except Exception:
         logger.warning("Readiness check failed for postgres", exc_info=True)

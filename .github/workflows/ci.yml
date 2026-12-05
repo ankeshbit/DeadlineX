@@ -59,6 +59,16 @@ jobs:
       - name: Mypy typecheck
         run: mypy app
 
+      - name: Alembic upgrade & metadata check
+        env:
+          APP_ENV: test
+          DATABASE_URL: postgresql+psycopg://deadlinex:deadlinex_dev_password@localhost:5432/deadlinex
+          DATABASE_DIRECT_URL: postgresql+psycopg://deadlinex:deadlinex_dev_password@localhost:5432/deadlinex
+          REDIS_URL: redis://localhost:6379/0
+        run: |
+          alembic upgrade head
+          alembic check
+
       - name: Pytest
         env:
           APP_ENV: test

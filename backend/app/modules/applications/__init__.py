@@ -1,0 +1,1 @@
+"""Applications tracker domain module."""

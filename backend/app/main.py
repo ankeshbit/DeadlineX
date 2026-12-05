@@ -2,17 +2,27 @@
 
 import logging
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from uuid import uuid4
 
 from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.core.config import Settings, get_settings
+from app.core.db import dispose_engine
+from app.core.errors import register_exception_handlers
 from app.core.health import router as health_router
 from app.core.logging import configure_logging, request_id_ctx
 
 logger = logging.getLogger(__name__)
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+    """Manage startup/shutdown lifecycle without opening DB connections eagerly."""
+    yield
+    dispose_engine()
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -25,10 +35,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         version="0.1.0",
         docs_url="/docs" if resolved_settings.app_env != "production" else None,
         redoc_url="/redoc" if resolved_settings.app_env != "production" else None,
+        lifespan=lifespan,
     )
 
     if settings is not None:
         application.dependency_overrides[get_settings] = lambda: resolved_settings
+
+    register_exception_handlers(application)
 
     application.add_middleware(
         CORSMiddleware,

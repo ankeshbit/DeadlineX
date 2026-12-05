@@ -1,0 +1,1 @@
+"""Saved opportunities domain module."""

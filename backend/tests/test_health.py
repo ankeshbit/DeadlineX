@@ -72,6 +72,19 @@ def test_readyz_returns_503_when_redis_unhealthy() -> None:
     }
 
 
+def test_readyz_against_live_postgres_and_redis(test_settings: Settings) -> None:
+    app = create_app(test_settings)
+    client = TestClient(app)
+
+    response = client.get("/readyz")
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "status": "ready",
+        "checks": {"postgres": "ok", "redis": "ok"},
+    }
+
+
 def test_settings_parses_cors_and_dsn() -> None:
     settings = Settings(
         cors_origins="http://localhost:5173, https://deadlinex.pages.dev ",
