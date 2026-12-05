@@ -74,15 +74,47 @@ def test_readyz_returns_503_when_redis_unhealthy() -> None:
 
 def test_readyz_against_live_postgres_and_redis(test_settings: Settings) -> None:
     app = create_app(test_settings)
-    client = TestClient(app)
-
-    response = client.get("/readyz")
+    with TestClient(app) as client:
+        response = client.get("/readyz")
 
     assert response.status_code == 200
     assert response.json() == {
         "status": "ready",
         "checks": {"postgres": "ok", "redis": "ok"},
     }
+
+
+def test_apps_with_different_database_settings_do_not_share_engines(
+    test_settings: Settings,
+) -> None:
+    good_app = create_app(test_settings)
+    bad_settings = test_settings.model_copy(
+        update={
+            "app_env": "test",
+            "db_connect_timeout": 1,
+            "database_url": "postgresql+psycopg://bad:bad@127.0.0.1:59999/unreachable",
+        }
+    )
+    # Creating an app with unreachable DB settings must not connect eagerly on startup.
+    bad_app = create_app(bad_settings)
+    assert good_app.state.db_engine is None
+    assert bad_app.state.db_engine is None
+
+    with TestClient(good_app) as good_client, TestClient(bad_app) as bad_client:
+        good_resp = good_client.get("/readyz")
+        bad_resp = bad_client.get("/readyz")
+
+        assert good_resp.status_code == 200
+        assert good_resp.json()["checks"] == {"postgres": "ok", "redis": "ok"}
+
+        assert bad_resp.status_code == 503
+        assert bad_resp.json()["checks"] == {"postgres": "error", "redis": "ok"}
+        assert good_app.state.db_engine is not bad_app.state.db_engine
+        assert good_app.state.db_engine_url == test_settings.database_url
+        assert bad_app.state.db_engine_url == bad_settings.database_url
+
+        # Re-querying good_app after bad_app remains unaffected.
+        assert good_client.get("/readyz").status_code == 200
 
 
 def test_settings_parses_cors_and_dsn() -> None:

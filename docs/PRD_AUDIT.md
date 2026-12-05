@@ -56,7 +56,7 @@ However, the audit identified **14 contradictions, ambiguities, and missing spec
   - **Problem 1:** For a date-only deadline (`23:59:59 IST`), `deadline_at - 1 day` is `23:59:59 IST` the night before (nearly midnight!), which is poor UX for students.
   - **Problem 2:** For an exact-time deadline (`deadline_has_time = true`) occurring before `09:00` user-local (e.g., `08:00 IST`), a `09:00` day-of reminder would fire *after* the deadline!
   - **Problem 3:** Displaying `2026-12-20T18:29:59Z` converted to `Asia/Tokyo` (`UTC+9`) shifts the calendar date to `2026-12-21`, whereas `deadline_has_time = false` means the date is a date-only deadline in IST.
-- **Resolution (Flagged for Owner Confirmation — see `DECISIONS.md`):**
+- **Resolution (Approved — see `DECISIONS.md` DEC-004):**
   1. Store `deadline_at` in UTC; when `deadline_has_time = false`, store `23:59:59 Asia/Kolkata`.
   2. Display: when `deadline_has_time = false`, render the canonical `Asia/Kolkata` date (e.g., `"20 Dec 2026 (EOD IST)"`) so dates never shift unexpectedly across timezones, while computing `days_remaining` from exact `deadline_at - now()`. When `deadline_has_time = true`, render date + time in `user_profiles.timezone`.
   3. Reminder `fire_at` computation:

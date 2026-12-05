@@ -22,13 +22,14 @@ This log records all resolved ambiguities from `prd.md`, architectural defaults,
   - `GET /v1/opportunities` (feed) returns non-archived, non-expired `verified` + non-scam `reported` items. `GET /v1/opportunities/{id}` also returns `expired` (non-archived) items with an expired indicator so Tracker/Calendar/shared links never 404.
 - **Consequence:** Clean separation of archival vs verification history; scam listings are removed immediately without losing normal listings to single false reports.
 
-## DEC-004: Date-Only Deadlines Display & Reminder Fire Time *(Needs Owner Confirmation)*
+## DEC-004: Date-Only Deadlines Display & Reminder Fire Time *(Approved)*
 - **Context:** Date-only deadlines (`deadline_has_time = false`) are stored as `23:59:59 Asia/Kolkata` (`18:29:59 UTC`). Subtracting 1/3/7 days directly from `23:59:59 IST` would fire reminder emails at `23:59:59 IST` (midnight).
-- **Decision (Proposed):**
+- **Decision (Approved):**
   1. When `deadline_has_time = false`, display the canonical `Asia/Kolkata` calendar date (e.g., `"20 Dec 2026 (EOD IST)"`) across all timezones while calculating `days_remaining` from exact `deadline_at - now()`.
   2. For date-only deadlines (`deadline_has_time = false`) and whole-day offsets (`offset_minutes % 1440 == 0`, including `0d`, `1d`, `3d`, `7d`), schedule `fire_at` at **`09:00` in the user's local timezone** on `(deadline_local_date - N days)`.
-  3. For exact-time deadlines (`deadline_has_time = true`), compute `deadline_at - timedelta(minutes=offset_minutes)` for `offset > 0`, and `09:00` user-local for `offset == 0` (falling back to `deadline_at - 2 hours` if `deadline_at` is earlier than `09:00` user-local).
-- **Consequence:** Students receive reminders at 9:00 AM instead of 11:59 PM; date-only listings never shift calendar day for users abroad.
+  3. For exact-time deadlines (`deadline_has_time = true`), compute `deadline_at - timedelta(minutes=offset_minutes)` for `offset > 0`, and `09:00` user-local for `offset == 0` (falling back to `deadline_at - 2 hours` if `deadline_at` is earlier than or equal to `09:00` user-local).
+  4. Store and compare all timestamps consistently in UTC.
+- **Consequence:** Students receive reminders at 09:00 local time instead of 11:59 PM; date-only listings never shift calendar day for users abroad.
 
 ## DEC-005: Atomic Claim & `next_retry_at` for Notification Delivery
 - **Context:** PRD Task 15 requires exponential backoff (`1m, 5m, 30m, 3h`) and `skipped_quota` deferral, which were missing from the `notifications` table constraints and worker locking design.
@@ -49,10 +50,15 @@ This log records all resolved ambiguities from `prd.md`, architectural defaults,
 - **Decision:** Strictly keep in P1 (excluded from MVP phases 1–4): PDF text extraction (and PyMuPDF license gate), Tesseract OCR, automated periodic deadline-change recheck (`recheck_upcoming_deadlines`), user opportunity submissions API/UI (`opportunity_submissions` table created in baseline schema only), Telegram notifications, weekly digest emails, new-match push alerts, and quiet hours.
 - **Kept in P0:** Admin-initiated deadline-change reminder rescheduling & notification (AC-13), basic admin analytics counts + `"Was this wrong?"` eligibility feedback event (`events` table), `rss_generic` + `json_api_generic` + `html_selector` (1–2 HTML sources) + `manual_admin`, dark mode via CSS variables.
 
-## DEC-009: Open Decisions Requiring Owner Approval
+## DEC-009: Open & Recently Approved Decisions
 1. **Email Provider & Sending Domain (Needed in Phase 3):** Confirm **Resend** (free tier) vs **SMTP/Brevo** for alpha/production, and whether you have/will purchase a sending domain (~₹500–1,000/yr) for SPF/DKIM/DMARC. (Local dev uses **Mailpit** at `$0`.)
 2. **Always-On Worker Hosting (Needed in Phase 4 Deployment):** Confirm target free-tier/alpha strategy for Celery Beat + Worker (e.g., single combined container + external healthcheck ping for alpha, vs small always-on VM ~$5–15/mo for launch).
 3. **First 3–6 Discovery Sources (Needed in Phase 2):** Approve the specific initial Indian internship/hackathon/scholarship RSS feeds, public APIs, and 1–2 HTML pages whose `robots.txt` and Terms of Service permit indexing.
-4. **Date-Only Reminder Fire Time (DEC-004):** Confirm whether `7d/3d/1d` reminders for date-only deadlines should fire at `09:00` user-local (recommended) or literally `23:59:59 IST`.
+4. **Date-Only Reminder Fire Time (DEC-004):** *Approved* — whole-day offsets on date-only deadlines fire at `09:00` user-local, exact-time deadlines use `deadline_at - offset`, and day-of exact-time deadlines before `09:00` use the `deadline_at - 2h` fallback.
 5. **Legal / Age Policy Wording (Needed in Phase 4 Launch):** Confirm `17+` vs `18+` age confirmation wording and grievance contact email for Privacy Policy & Terms (DPDP Act 2023 readiness).
-6. **Admin Promotion Mechanism (Phase 1):** Confirm bootstrapping the initial admin user via a dedicated CLI command (`python -m app.cli promote-admin <email>`) rather than any HTTP endpoint.
+6. **Admin Promotion Mechanism (Phase 1):** *Approved* — bootstrap the initial admin user via `python -m app.cli promote-admin <email>`, never via an HTTP endpoint.
+
+## DEC-010: Keep `user_profiles.preferred_category_ids` as `UUID[]`
+- **Context:** `UserProfile.preferred_category_ids` is stored as PostgreSQL `UUID[]` rather than a relational many-to-many join table (`user_preferred_categories`), which means PostgreSQL does not enforce a foreign-key constraint on array elements.
+- **Decision:** Keep `preferred_category_ids UUID[]` per PRD §12.2 (`"denormalized for simplicity; validated in service"`). Do not introduce an extra join table in MVP.
+- **Trade-off & Safeguards:** Categories are never hard-deleted (`opportunities.category_id` is `ON DELETE RESTRICT`; admins toggle `categories.is_active = false`). The profile service validates submitted UUIDs against active `categories` on write, and the matching engine ignores unknown or inactive category IDs on read. If reverse queries ("all users preferring category X") become necessary post-MVP, normalize into a join table in a dedicated migration.

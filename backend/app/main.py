@@ -9,8 +9,9 @@ from uuid import uuid4
 from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 
+from app import models as _models  # noqa: F401 - register ORM mappers before serving requests
 from app.core.config import Settings, get_settings
-from app.core.db import dispose_engine
+from app.core.db import dispose_app_db_state, init_app_db_state
 from app.core.errors import register_exception_handlers
 from app.core.health import router as health_router
 from app.core.logging import configure_logging, request_id_ctx
@@ -19,10 +20,10 @@ logger = logging.getLogger(__name__)
 
 
 @asynccontextmanager
-async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     """Manage startup/shutdown lifecycle without opening DB connections eagerly."""
     yield
-    dispose_engine()
+    dispose_app_db_state(application)
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -37,6 +38,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         redoc_url="/redoc" if resolved_settings.app_env != "production" else None,
         lifespan=lifespan,
     )
+
+    init_app_db_state(application)
 
     if settings is not None:
         application.dependency_overrides[get_settings] = lambda: resolved_settings

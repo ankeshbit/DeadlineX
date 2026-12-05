@@ -1,13 +1,18 @@
-"""Integration tests verifying Alembic migrations on a clean PostgreSQL 16 database."""
+"""Integration tests verifying Alembic migrations and NullPool strategy on PostgreSQL 16."""
 
 from pathlib import Path
 from uuid import uuid4
 
+import pytest
 from alembic import command
 from alembic.config import Config
 from sqlalchemy import create_engine, inspect, text
+from sqlalchemy.engine import Engine
+from sqlalchemy.pool import NullPool
 
+import app.core.db as db_module
 from app.core.config import Settings
+from app.core.db import create_db_engine
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 
@@ -17,6 +22,34 @@ def _make_alembic_config(db_url: str) -> Config:
     cfg.set_main_option("script_location", str(BACKEND_DIR / "alembic"))
     cfg.cmd_opts = type("CmdOpts", (), {"x": [f"db_url={db_url}"]})()
     return cfg
+
+
+def test_alembic_env_uses_null_pool_and_direct_url(
+    test_settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    observed_engines: list[Engine] = []
+    original_create = create_db_engine
+
+    def spy_create(
+        settings: Settings | None = None,
+        *,
+        direct: bool = False,
+        use_null_pool: bool = False,
+    ) -> Engine:
+        engine = original_create(settings, direct=direct, use_null_pool=use_null_pool)
+        observed_engines.append(engine)
+        return engine
+
+    monkeypatch.setattr(db_module, "create_db_engine", spy_create)
+
+    alembic_cfg = _make_alembic_config(test_settings.database_direct_url)
+    command.check(alembic_cfg)
+
+    assert len(observed_engines) == 1
+    mig_engine = observed_engines[0]
+    assert isinstance(mig_engine.pool, NullPool)
+    assert mig_engine.url.render_as_string(hide_password=False) == test_settings.database_direct_url
 
 
 def test_clean_database_upgrade_check_downgrade_roundtrip(test_settings: Settings) -> None:

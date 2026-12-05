@@ -6,6 +6,7 @@ from typing import TypedDict
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
+import app.models  # noqa: F401 - ensure all ORM mappers are registered
 from app.core.db import session_scope
 from app.modules.catalog.models import Category, Skill
 

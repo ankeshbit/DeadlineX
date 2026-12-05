@@ -30,6 +30,7 @@ class Settings(BaseSettings):
     db_pool_size: int = Field(default=5, ge=1, le=50)
     db_max_overflow: int = Field(default=5, ge=0, le=50)
     db_pool_recycle: int = Field(default=300, ge=30)
+    db_connect_timeout: int = Field(default=5, ge=1, le=60)
     db_echo: bool = False
     redis_url: str = "redis://localhost:6379/0"
 

@@ -8,9 +8,10 @@ from fastapi import APIRouter, Depends, Response, status
 from pydantic import BaseModel
 from redis import Redis
 from sqlalchemy import text
+from sqlalchemy.engine import Engine
 
 from app.core.config import Settings, get_settings
-from app.core.db import get_engine
+from app.core.db import create_db_engine, get_app_db_engine
 
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["health"])
@@ -38,16 +39,24 @@ class ReadinessResponse(BaseModel):
     checks: ReadinessChecks
 
 
-def check_postgres(settings: Settings) -> bool:
-    """Verify PostgreSQL connectivity via the SQLAlchemy engine."""
+def check_postgres_engine(engine: Engine) -> bool:
+    """Verify PostgreSQL connectivity via an existing SQLAlchemy Engine."""
     try:
-        engine = get_engine(settings)
         with engine.connect() as conn:
             conn.execute(text("SELECT 1"))
         return True
     except Exception:
         logger.warning("Readiness check failed for postgres", exc_info=True)
         return False
+
+
+def check_postgres(settings: Settings) -> bool:
+    """Verify PostgreSQL connectivity for standalone callers without leaking pools."""
+    engine = create_db_engine(settings, use_null_pool=True)
+    try:
+        return check_postgres_engine(engine)
+    finally:
+        engine.dispose()
 
 
 def check_redis(settings: Settings) -> bool:
@@ -68,9 +77,11 @@ def check_redis(settings: Settings) -> bool:
             client.close()
 
 
-def get_postgres_checker() -> Callable[[Settings], bool]:
-    """Dependency provider for the Postgres health checker."""
-    return check_postgres
+def get_postgres_checker(
+    engine: Annotated[Engine, Depends(get_app_db_engine)],
+) -> Callable[[Settings], bool]:
+    """Dependency provider returning an app-scoped Postgres health checker."""
+    return lambda _settings: check_postgres_engine(engine)
 
 
 def get_redis_checker() -> Callable[[Settings], bool]:
