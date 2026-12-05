@@ -64,7 +64,7 @@ Every domain module follows:
 |---|---|---|
 | `auth` | P1 | `POST /v1/auth/sync` (idempotent `firebase_uid` upsert + initial `user_profiles` creation), token claim sync |
 | `users` | P1 / P4 | `GET /v1/me`; P4: `GET /v1/me/export` (JSON export), `DELETE /v1/me` (token-revoked hard cascade + Firebase delete + audit) |
-| `profiles` | P1 | `GET/PATCH /v1/me/profile`, `PUT /v1/me/skills`, `GET/PATCH /v1/me/settings`, onboarding completion tracking, increments `profile_version` |
+| `profiles` | P1 | `GET/PATCH /v1/me/profile`, `GET /v1/me/onboarding`, `PUT /v1/me/skills`, `DELETE /v1/me/skills/{skill_id}`, `GET/PATCH /v1/me/settings`, onboarding completion tracking, increments `profile_version` |
 | `catalog` | P1 | `categories` (extensible JSON schema attributes), `skills` typeahead (`GET /v1/skills`), `GET /v1/categories`, `GET /v1/filters/meta` |
 | `opportunities` | P1 / P4 | Public feed (`GET /v1/opportunities` with FTS `tsvector`, `pg_trgm`, filters, keyset pagination), detail (`GET /v1/opportunities/{id}`), lifecycle state machine; P4: user reporting (`POST /v1/opportunities/{id}/report`) |
 | `matching` | P1 | Pure `engine.py` (hard criteria → 4 statuses; weighted 0–100 preference score; explainable `reasons[]`), `service.py` (bulk recompute & `user_opportunity_matches` persistence), `/v1/me/matches/{id}`, `/v1/me/recommendations` |
