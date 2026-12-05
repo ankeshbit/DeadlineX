@@ -1,0 +1,1 @@
+"""Authentication synchronization module."""
