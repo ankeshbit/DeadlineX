@@ -2,7 +2,7 @@
 
 Opportunity discovery, transparent eligibility matching, application tracking, and reliable deadline reminders for Indian college students.
 
-> **Current status:** Phase 1 — Task `P1-01` (Monorepo & local development foundation).
+> **Current status:** Phase 1 — Task `P1-04` (Student Profile, Skills & Onboarding API).
 
 ---
 
@@ -155,6 +155,59 @@ Admin privileges live strictly in PostgreSQL (`users.role = 'admin'`) and cannot
 ```powershell
 cd backend
 .\.venv\Scripts\python.exe -m app.cli promote-admin student@example.edu.in
+```
+
+---
+
+## Student Profile, Skills, Onboarding & Catalog APIs (P1-04)
+
+| Method & Path | Auth | Purpose |
+|---|---|---|
+| `GET /v1/me/profile` | User | Read profile, assigned skills, and server-computed onboarding status |
+| `PATCH /v1/me/profile` | User | Partial update for academic details, preferences, and onboarding step |
+| `GET /v1/me/onboarding` | User | Deterministic onboarding completion status (`completed_required_fields`, `missing_required_fields`, `completion_percentage`) |
+| `PUT /v1/me/skills` | User | Replace student skill set (deduplicated, max 30, supports `skill_ids` and/or case-insensitive `skill_names`) |
+| `DELETE /v1/me/skills/{skill_id}` | User | Remove a single skill assignment from the student's profile (`404` if not owned/assigned) |
+| `GET /v1/me/settings` | User | Read `timezone`, `reminder_defaults`, `email_digest_day`, and `notification_preferences` |
+| `PATCH /v1/me/settings` | User | Partially update settings and notification preference overrides |
+| `GET /v1/skills?q=py&limit=10&offset=0` | User | Case-insensitive typeahead search across skill names, slugs, and aliases |
+| `GET /v1/categories` | Public | List active opportunity categories |
+| `GET /v1/filters/meta` | Public | Active category, work-mode, and top-skill counts for verified non-expired opportunities |
+
+Example partial profile update (`PATCH /v1/me/profile`):
+
+```json
+{
+  "full_name": "Aarav Sharma",
+  "college": "NIT Surathkal",
+  "degree": "btech",
+  "branch": "cse",
+  "current_year": 3,
+  "graduation_year": 2027,
+  "preferred_locations": ["Bengaluru", "Hyderabad"],
+  "work_mode_pref": "any",
+  "onboarding_step": 4
+}
+```
+
+Example response excerpt:
+
+```json
+{
+  "user_id": "00000000-0000-0000-0000-000000000001",
+  "full_name": "Aarav Sharma",
+  "degree": "btech",
+  "branch": "cse",
+  "current_year": 3,
+  "graduation_year": 2027,
+  "onboarding_completed": true,
+  "onboarding_status": {
+    "is_complete": true,
+    "completed_required_fields": ["full_name", "degree", "branch", "current_year", "graduation_year"],
+    "missing_required_fields": [],
+    "completion_percentage": 100
+  }
+}
 ```
 
 ---

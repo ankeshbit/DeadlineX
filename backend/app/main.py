@@ -16,6 +16,8 @@ from app.core.errors import register_exception_handlers
 from app.core.health import router as health_router
 from app.core.logging import configure_logging, request_id_ctx
 from app.modules.auth.router import router as auth_router
+from app.modules.catalog.router import router as catalog_router
+from app.modules.profiles.router import router as profiles_router
 from app.modules.users.router import router as users_router
 
 logger = logging.getLogger(__name__)
@@ -84,6 +86,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(health_router)
     application.include_router(auth_router)
     application.include_router(users_router)
+    application.include_router(profiles_router)
+    application.include_router(catalog_router)
     return application
 
 
