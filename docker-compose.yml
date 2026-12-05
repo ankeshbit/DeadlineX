@@ -1,0 +1,113 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: deadlinex-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-deadlinex}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-deadlinex_dev_password}
+      POSTGRES_DB: ${POSTGRES_DB:-deadlinex}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-deadlinex} -d ${POSTGRES_DB:-deadlinex}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 5s
+
+  redis:
+    image: redis:7-alpine
+    container_name: deadlinex-redis
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  firebase-emulator:
+    build:
+      context: ./docker/firebase-emulator
+      dockerfile: Dockerfile
+    container_name: deadlinex-firebase-emulator
+    restart: unless-stopped
+    ports:
+      - "9099:9099"
+      - "4000:4000"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:9099/"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+
+  mailpit:
+    image: axllent/mailpit:latest
+    container_name: deadlinex-mailpit
+    restart: unless-stopped
+    ports:
+      - "${SMTP_PORT:-1025}:1025"
+      - "${MAILPIT_UI_PORT:-8025}:8025"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8025/api/v1/info"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 5s
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: deadlinex-backend
+    restart: unless-stopped
+    environment:
+      APP_NAME: ${APP_NAME:-DeadlineX}
+      APP_ENV: ${APP_ENV:-local}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173}
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-deadlinex}:${POSTGRES_PASSWORD:-deadlinex_dev_password}@postgres:5432/${POSTGRES_DB:-deadlinex}
+      DATABASE_DIRECT_URL: postgresql+psycopg://${POSTGRES_USER:-deadlinex}:${POSTGRES_PASSWORD:-deadlinex_dev_password}@postgres:5432/${POSTGRES_DB:-deadlinex}
+      REDIS_URL: redis://redis:6379/0
+      FIREBASE_PROJECT_ID: ${FIREBASE_PROJECT_ID:-deadlinex-local}
+      FIREBASE_AUTH_EMULATOR_HOST: firebase-emulator:9099
+      CURSOR_SIGNING_SECRET: ${CURSOR_SIGNING_SECRET:-replace-with-local-dev-cursor-secret}
+      SMTP_HOST: mailpit
+      SMTP_PORT: "1025"
+    ports:
+      - "${API_PORT:-8000}:8000"
+    volumes:
+      - ./backend/app:/app/app
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      firebase-emulator:
+        condition: service_healthy
+      mailpit:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz').read()",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+volumes:
+  pgdata:
+  redisdata:

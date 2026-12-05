@@ -1,0 +1,70 @@
+"""FastAPI application factory for DeadlineX."""
+
+import logging
+import time
+from collections.abc import Awaitable, Callable
+from uuid import uuid4
+
+from fastapi import FastAPI, Request, Response
+from fastapi.middleware.cors import CORSMiddleware
+
+from app.core.config import Settings, get_settings
+from app.core.health import router as health_router
+from app.core.logging import configure_logging, request_id_ctx
+
+logger = logging.getLogger(__name__)
+
+
+def create_app(settings: Settings | None = None) -> FastAPI:
+    """Create and configure the FastAPI application."""
+    resolved_settings = settings or get_settings()
+    configure_logging(resolved_settings.log_level)
+
+    application = FastAPI(
+        title=resolved_settings.app_name,
+        version="0.1.0",
+        docs_url="/docs" if resolved_settings.app_env != "production" else None,
+        redoc_url="/redoc" if resolved_settings.app_env != "production" else None,
+    )
+
+    if settings is not None:
+        application.dependency_overrides[get_settings] = lambda: resolved_settings
+
+    application.add_middleware(
+        CORSMiddleware,
+        allow_origins=resolved_settings.cors_origin_list,
+        allow_credentials=True,
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+        allow_headers=["Authorization", "Content-Type", "X-Request-ID"],
+    )
+
+    @application.middleware("http")
+    async def request_context_middleware(
+        request: Request,
+        call_next: Callable[[Request], Awaitable[Response]],
+    ) -> Response:
+        req_id = request.headers.get("X-Request-ID") or uuid4().hex
+        token = request_id_ctx.set(req_id)
+        started_at = time.perf_counter()
+        try:
+            response = await call_next(request)
+        finally:
+            duration_ms = round((time.perf_counter() - started_at) * 1000, 2)
+            logger.info(
+                "HTTP request completed",
+                extra={
+                    "method": request.method,
+                    "path": request.url.path,
+                    "duration_ms": duration_ms,
+                },
+            )
+            request_id_ctx.reset(token)
+
+        response.headers["X-Request-ID"] = req_id
+        return response
+
+    application.include_router(health_router)
+    return application
+
+
+app = create_app()

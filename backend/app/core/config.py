@@ -1,0 +1,69 @@
+"""Application settings loaded from environment variables."""
+
+from functools import lru_cache
+from typing import Literal
+
+from pydantic import Field, field_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    """Typed application configuration backed by environment variables."""
+
+    model_config = SettingsConfigDict(
+        env_file=(".env", "../.env"),
+        env_file_encoding="utf-8",
+        extra="ignore",
+        case_sensitive=False,
+    )
+
+    app_name: str = "DeadlineX"
+    app_env: Literal["local", "test", "staging", "production"] = "local"
+    log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"
+
+    database_url: str = (
+        "postgresql+psycopg://deadlinex:deadlinex_dev_password@localhost:5432/deadlinex"
+    )
+    database_direct_url: str = (
+        "postgresql+psycopg://deadlinex:deadlinex_dev_password@localhost:5432/deadlinex"
+    )
+    redis_url: str = "redis://localhost:6379/0"
+
+    cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
+
+    firebase_project_id: str = "deadlinex-local"
+    firebase_auth_emulator_host: str | None = Field(default="localhost:9099")
+    firebase_service_account_base64: str | None = None
+
+    cursor_signing_secret: str = "replace-with-local-dev-cursor-secret"
+
+    email_provider: Literal["smtp", "resend", "console"] = "smtp"
+    smtp_host: str = "localhost"
+    smtp_port: int = 1025
+    email_from: str = "noreply@deadlinex.local"
+    resend_api_key: str | None = None
+
+    @field_validator(
+        "firebase_auth_emulator_host", "firebase_service_account_base64", mode="before"
+    )
+    @classmethod
+    def _empty_str_to_none(cls, value: object) -> object:
+        if isinstance(value, str) and value.strip() == "":
+            return None
+        return value
+
+    @property
+    def cors_origin_list(self) -> list[str]:
+        """Parse comma-separated CORS origins into a clean list."""
+        return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
+
+    @property
+    def sqlalchemy_psycopg_dsn(self) -> str:
+        """Return a libpq-compatible DSN by stripping the SQLAlchemy driver suffix."""
+        return self.database_url.replace("postgresql+psycopg://", "postgresql://", 1)
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    """Return cached Settings instance."""
+    return Settings()

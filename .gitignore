@@ -5,28 +5,49 @@
 *.pem
 *.key
 *firebase*service-account*.json
+firebase-debug.log
+ui-debug.log
 
 # Python
 __pycache__/
 *.py[cod]
 *$py.class
+*.egg-info/
+.eggs/
+dist/
+build/
 .venv/
 venv/
+env/
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
 .coverage
 htmlcov/
+.tox/
 
 # Node / Frontend
 node_modules/
 frontend/dist/
+frontend/dist-ssr/
 frontend/.vite/
 playwright-report/
 test-results/
+coverage/
+*.tsbuildinfo
+
+# Docker / Local data
+.docker/
+pgdata/
+redisdata/
 
 # OS / Editor
 .DS_Store
 Thumbs.db
+Desktop.ini
 .vscode/
+!.vscode/extensions.json
 .idea/
+*.swp
+*.swo
+*~
