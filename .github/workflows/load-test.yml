@@ -1,0 +1,65 @@
+name: Load Test Benchmark (Manual)
+
+on:
+  workflow_dispatch:
+    inputs:
+      opps:
+        description: "Number of synthetic opportunities to seed"
+        required: false
+        default: "100"
+      students:
+        description: "Number of concurrent virtual user students"
+        required: false
+        default: "25"
+
+jobs:
+  k6-benchmark:
+    name: Controlled k6 Beta Load Benchmark
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+          cache: pip
+          cache-dependency-path: backend/pyproject.toml
+
+      - name: Install backend dependencies for fixture seeding
+        working-directory: backend
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+
+      - name: Install k6 CLI
+        run: |
+          curl -fsSL https://dl.k6.io/key.gpg | sudo gpg --dearmor -o /usr/share/keyrings/k6-archive-keyring.gpg
+          echo "deb [signed-by=/usr/share/keyrings/k6-archive-keyring.gpg] https://dl.k6.io/deb stable main" | sudo tee /etc/apt/sources.list.d/k6.list
+          sudo apt-get update && sudo apt-get install -y k6
+
+      - name: Start Docker Compose stack
+        run: docker compose up -d --build --wait
+
+      - name: Ensure migrations are applied
+        run: docker compose exec -T backend alembic upgrade head
+
+      - name: Seed load-test dataset
+        env:
+          DATABASE_URL: postgresql+psycopg://deadlinex:deadlinex_dev_password@localhost:5432/deadlinex
+          DATABASE_DIRECT_URL: postgresql+psycopg://deadlinex:deadlinex_dev_password@localhost:5432/deadlinex
+          FIREBASE_AUTH_EMULATOR_HOST: 127.0.0.1:9099
+          LOAD_API_BASE_URL: http://127.0.0.1:8000
+        run: python scripts/load/seed_load_data.py --opps "${{ github.event.inputs.opps }}" --students "${{ github.event.inputs.students }}"
+
+      - name: Run k6 beta load test
+        run: k6 run --summary-trend-stats="avg,min,med,max,p(90),p(95),p(99)" scripts/load/beta_load_test.js
+
+      - name: Clean up synthetic fixtures & tear down stack
+        if: always()
+        env:
+          DATABASE_URL: postgresql+psycopg://deadlinex:deadlinex_dev_password@localhost:5432/deadlinex
+          DATABASE_DIRECT_URL: postgresql+psycopg://deadlinex:deadlinex_dev_password@localhost:5432/deadlinex
+          FIREBASE_AUTH_EMULATOR_HOST: 127.0.0.1:9099
+        run: |
+          python scripts/load/seed_load_data.py --cleanup || true
+          docker compose down -v

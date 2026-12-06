@@ -139,3 +139,15 @@ This log records all resolved ambiguities from `prd.md`, architectural defaults,
   1. Reuse the existing append-only `audit_logs` table (`0001_initial_initial_schema`) with existing indexes (`ix_audit_logs_actor_created`, `ix_audit_logs_entity`) and expose strictly read-only `GET` endpoints (`PATCH`/`PUT`/`DELETE`/`POST` disallowed). Keep audit writers unchanged and apply recursive read-side redaction (`redact_audit_payload`) to mask secret keys, bearer tokens, URL credentials, and raw `ip`/`user_agent`/`email` fields (using masked actor labels `ab***@domain`).
   2. Consolidate platform KPIs, breakdown counts, ingestion source health/run outcomes, and stored daily registration trends (`date_trunc('day', timezone('UTC', users.created_at))`) inside `GET /v1/admin/analytics/overview`, executing SQL aggregates directly in PostgreSQL without loading full tables into Python or fabricating zero-activity historical rows outside stored DB timestamps.
   3. Product eligibility-mismatch `"Was this wrong?"` feedback (`events` table) and duplicate-merge remain tracked separately outside `P4-02`.
+
+---
+
+## DEC-018: P4-05 End-to-End Verification, Load Benchmarking, and Operational Runbooks
+
+- **Status:** Approved
+- **Context:** `P4-05` requires end-to-end backend/browser workflow verification, reproducible beta load testing, backup/restore & incident runbooks, and CI integration without modifying production infrastructure or introducing paid external APM SaaS dependencies for MVP.
+- **Decision:**
+  1. Keep Vitest scoped to `frontend/tests/**/*.test.{ts,tsx}` and run real Chromium browser E2E (`frontend/e2e/`, `@playwright/test`) against the live local Docker Compose stack + Firebase Auth Emulator (`npm run test:e2e`), while keeping backend multi-module integration workflow coverage in `backend/tests/test_e2e_workflows.py` using real Postgres + Redis + Firebase Emulator + Mailpit SMTP.
+  2. Standardize controlled local benchmarking with `k6` (`scripts/load/seed_load_data.py` + `scripts/load/beta_load_test.js`) cleanly separating seeded fixtures from developer databases via `--cleanup` and reporting exact local Docker metrics in `docs/operations/LOAD_TEST_REPORT.md` without extrapolating to unmeasured production tiers.
+  3. Organize zero-cost operational runbooks under `docs/operations/` (`BACKUP_RESTORE.md`, `INCIDENT_RESPONSE.md`, `MONITORING_CHECKLIST.md`, `LOAD_TEST_REPORT.md`) grounded exclusively in implemented endpoints (`/healthz`, `/readyz`), Celery inspection/recovery tasks, Neon PITR/branch isolation steps, and PostgreSQL diagnostics.
+

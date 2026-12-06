@@ -548,7 +548,10 @@ describe("Onboarding wizard, Profile, and Settings pages", () => {
     ).toBeInTheDocument();
     expect(createObjectUrlSpy).toHaveBeenCalledTimes(1);
     expect(anchorClickSpy).toHaveBeenCalledTimes(1);
-    expect(revokeObjectUrlSpy).toHaveBeenCalledWith("blob:http://localhost/export-1");
+    await waitFor(
+      () => expect(revokeObjectUrlSpy).toHaveBeenCalledWith("blob:http://localhost/export-1"),
+      { timeout: 2000 },
+    );
 
     // Rate-limit error shows banner and re-enables button
     exportMode = "error";

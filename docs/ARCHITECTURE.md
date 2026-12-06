@@ -151,3 +151,15 @@ Every domain module follows:
   - `GET /v1/admin/analytics/overview` computes all user, catalog, engagement, moderation, ingestion health, and stored window-activity metrics strictly via SQL aggregate queries (`GROUP BY`, conditional `COUNT`, UTC `date_trunc`) without loading tables into memory or fabricating unstored days.
 - **Frontend UI (`frontend/src/pages/AdminAnalyticsPage.tsx`, `AdminAuditLogsPage.tsx`, `AdminSubnav.tsx`):**
   - Protected inside `<RequireAdmin />` at `/admin/analytics` and `/admin/audit-logs`, displaying separated Current Totals vs Selected Window Activity, category/status/application distributions, ingestion health, and filterable/paginated redacted audit event inspection.
+
+---
+
+## End-to-End Verification, Benchmarking & Operations (`P4-05`)
+
+- **Backend & Browser E2E Coverage:**
+  - `backend/tests/test_e2e_workflows.py` executes the full backend journey (Firebase Emulator OOB verification, onboarding, discovery/matching/bookmarks, application tracking + history, reminder firing + SMTP retry via Mailpit + deduplication, report moderation, data export, and hard account deletion) against live Postgres and Redis.
+  - `frontend/e2e/student-journey.spec.ts` drives real headless Chromium via Playwright (`npm run test:e2e`) across signup, 4-step onboarding, re-login, discovery/save/track, report submission modal, `SettingsPage` JSON download, and `/admin/reports`, `/admin/analytics`, and `/admin/audit-logs` flows.
+- **Load Benchmarking & Operational Runbooks (`scripts/load/`, `docs/operations/`):**
+  - Reproducible 25-VU k6 benchmark (`scripts/load/seed_load_data.py` + `scripts/load/beta_load_test.js`) documented in `docs/operations/LOAD_TEST_REPORT.md`.
+  - Production launch runbooks covering Neon PITR/branch restoration (`BACKUP_RESTORE.md`), 13 incident playbooks (`INCIDENT_RESPONSE.md`), and zero-cost health/Celery/SQL diagnostics (`MONITORING_CHECKLIST.md`), paired with CI E2E execution in `.github/workflows/ci.yml` and manual load workflow `.github/workflows/load-test.yml`.
+

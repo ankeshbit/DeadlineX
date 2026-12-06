@@ -342,4 +342,27 @@ See [docs/PRODUCTION_READINESS_AUDIT.md](docs/PRODUCTION_READINESS_AUDIT.md) and
 - [docs/DECISIONS.md](docs/DECISIONS.md) — Key technical & product decisions
 - [docs/IMPLEMENTATION_PLAN.md](docs/IMPLEMENTATION_PLAN.md) — Phased implementation plan
 - [docs/PRODUCTION_READINESS_AUDIT.md](docs/PRODUCTION_READINESS_AUDIT.md) — Security & readiness audit (`P3-02`)
-- [docs/LAUNCH_CHECKLIST.md](docs/LAUNCH_CHECKLIST.md) — Pre-launch verification checklist (`P3-02`)
+- [docs/LAUNCH_CHECKLIST.md](docs/LAUNCH_CHECKLIST.md) — Pre-launch verification checklist (`P3-02`, updated `P4-05`)
+- [docs/operations/BACKUP_RESTORE.md](docs/operations/BACKUP_RESTORE.md) — Neon PITR, Redis, and Celery backup/restore runbook (`P4-05`)
+- [docs/operations/INCIDENT_RESPONSE.md](docs/operations/INCIDENT_RESPONSE.md) — Production incident playbooks (`P4-05`)
+- [docs/operations/MONITORING_CHECKLIST.md](docs/operations/MONITORING_CHECKLIST.md) — Health, Celery worker, and SQL diagnostics checklist (`P4-05`)
+- [docs/operations/LOAD_TEST_REPORT.md](docs/operations/LOAD_TEST_REPORT.md) — Controlled local k6 benchmark (`scripts/load/`) (`P4-05`)
+
+### End-to-End & Load Verification (`P4-05`)
+
+- **Backend E2E (Postgres + Redis + Firebase Emulator + Mailpit):** stop Docker `worker`/`beat` first so Beat does not consume test queue items, then run:
+  ```powershell
+  docker compose stop worker beat
+  cd backend; .\.venv\Scripts\python.exe -m pytest -v tests/test_e2e_workflows.py
+  ```
+- **Browser E2E (Playwright Chromium against live Docker stack):**
+  ```powershell
+  docker compose up -d --wait
+  cd frontend; npm run test:e2e
+  ```
+- **Controlled k6 Load Benchmark (25 VUs, seeded synthetic data + cleanup):**
+  ```powershell
+  backend\.venv\Scripts\python.exe scripts\load\seed_load_data.py
+  & "C:\Program Files\k6\k6.exe" run --summary-trend-stats="avg,min,med,max,p(90),p(95),p(99)" scripts/load/beta_load_test.js
+  backend\.venv\Scripts\python.exe scripts\load\seed_load_data.py --cleanup
+  ```

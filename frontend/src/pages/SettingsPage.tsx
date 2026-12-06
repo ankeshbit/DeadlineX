@@ -154,7 +154,8 @@ export function SettingsPage() {
         document.body.appendChild(anchor);
         anchor.click();
         document.body.removeChild(anchor);
-        URL.revokeObjectURL(blobUrl);
+        // Defer revocation so Chromium's async download stream finishes reading the blob URL.
+        window.setTimeout(() => URL.revokeObjectURL(blobUrl), 1000);
       }
       setExportSuccess(`Downloaded ${filename}.`);
       notify({
