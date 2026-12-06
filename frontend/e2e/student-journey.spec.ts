@@ -58,6 +58,15 @@ test.describe("DeadlineX End-to-End Browser Workflows", () => {
   test("complete student journey + privacy export + admin moderation/analytics/audit", async ({
     page,
   }) => {
+    // 0. Public legal pages & theme switching
+    await page.goto("/");
+    await page.getByRole("link", { name: "Privacy Policy" }).first().click();
+    await expect(page).toHaveURL(/\/privacy/);
+    await expect(page.getByRole("heading", { name: "Privacy Policy" })).toBeVisible();
+    await page.getByRole("link", { name: "Terms of Service" }).first().click();
+    await expect(page).toHaveURL(/\/terms/);
+    await expect(page.getByRole("heading", { name: "Terms of Service" })).toBeVisible();
+
     // 1. Real student signup via UI
     await page.goto("/signup");
     await page.locator("#signup-name").fill("Priya Playwright");

@@ -80,6 +80,8 @@ class ExportUserOut(BaseModel):
     email_verified: bool
     role: Literal["student", "admin"]
     status: Literal["active", "suspended", "deleted"]
+    age_confirmed_at: datetime | None = None
+    age_confirmed_minimum: int | None = None
     last_login_at: datetime | None = None
     created_at: datetime
     updated_at: datetime
@@ -465,6 +467,8 @@ def export_my_data(
             email_verified=user.email_verified,
             role=cast(Literal["student", "admin"], user.role),
             status=cast(Literal["active", "suspended", "deleted"], user.status),
+            age_confirmed_at=_as_utc_opt(user.age_confirmed_at),
+            age_confirmed_minimum=user.age_confirmed_minimum,
             last_login_at=_as_utc_opt(user.last_login_at),
             created_at=_as_utc(user.created_at),
             updated_at=_as_utc(user.updated_at),

@@ -24,12 +24,14 @@ import { LoginPage } from "@/pages/LoginPage";
 import { OnboardingPage } from "@/pages/OnboardingPage";
 import { OpportunitiesPage } from "@/pages/OpportunitiesPage";
 import { OpportunityDetailPage } from "@/pages/OpportunityDetailPage";
+import { PrivacyPolicyPage } from "@/pages/PrivacyPolicyPage";
 import { ProfilePage } from "@/pages/ProfilePage";
 import { RemindersPage } from "@/pages/RemindersPage";
 import { ResetPasswordPage } from "@/pages/ResetPasswordPage";
 import { SavedOpportunitiesPage } from "@/pages/SavedOpportunitiesPage";
 import { SettingsPage } from "@/pages/SettingsPage";
 import { SignUpPage } from "@/pages/SignUpPage";
+import { TermsOfServicePage } from "@/pages/TermsOfServicePage";
 import { TrackerPage } from "@/pages/TrackerPage";
 import { AuthProvider } from "@/providers/AuthProvider";
 import { ThemeProvider } from "@/providers/ThemeProvider";
@@ -58,6 +60,8 @@ export function AppRoutes() {
   return (
     <Routes>
       <Route path="/" element={<LandingPage />} />
+      <Route path="/privacy" element={<PrivacyPolicyPage />} />
+      <Route path="/terms" element={<TermsOfServicePage />} />
 
       <Route element={<PublicOnlyRoute />}>
         <Route path="/login" element={<LoginPage />} />

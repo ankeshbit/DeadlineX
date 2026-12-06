@@ -36,6 +36,8 @@ def get_me(db: Session, *, user_id: UUID) -> MeOut:
         role=cast(Literal["student", "admin"], user.role),
         status=cast(Literal["active", "suspended", "deleted"], user.status),
         onboarding_completed=onboarding_completed,
+        age_confirmed_at=user.age_confirmed_at,
+        age_confirmed_minimum=user.age_confirmed_minimum,
         profile=profile_summary,
     )
 

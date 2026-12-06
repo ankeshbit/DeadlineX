@@ -42,4 +42,6 @@ class MeOut(BaseModel):
     role: Literal["student", "admin"]
     status: Literal["active", "suspended", "deleted"]
     onboarding_completed: bool
+    age_confirmed_at: datetime | None = None
+    age_confirmed_minimum: int | None = None
     profile: UserProfileSummaryOut | None

@@ -10,18 +10,26 @@ import { PasswordInput } from "@/components/common/PasswordInput";
 import { FormErrorBanner, FormField } from "@/components/common/StateViews";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
+import { getFrontendEnv, parseMinimumAge } from "@/lib/env";
 import { getPasswordStrength, signUpSchema } from "@/lib/validation";
 import { useAuth } from "@/providers/AuthProvider";
 
 type SignUpFormValues = z.infer<typeof signUpSchema>;
 
-export function SignUpPage() {
+export function SignUpPage({ minimumAge }: { minimumAge?: number | null } = {}) {
   const { signupWithEmail, loginWithGoogle, authError, clearAuthError } = useAuth();
   const navigate = useNavigate();
 
+  const effectiveMinimumAge =
+    minimumAge !== undefined ? parseMinimumAge(minimumAge) : getFrontendEnv().minimumAge;
+  const ageConfirmationRequired = effectiveMinimumAge !== null;
+
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [googlePending, setGooglePending] = useState(false);
+  const [ageConfirmed, setAgeConfirmed] = useState(false);
+  const [ageError, setAgeError] = useState<string | null>(null);
 
   const {
     register,
@@ -42,14 +50,32 @@ export function SignUpPage() {
   const strength = getPasswordStrength(passwordValue);
   const busy = isSubmitting || googlePending;
 
+  const ensureAgeConfirmed = (): boolean => {
+    if (!ageConfirmationRequired) {
+      return true;
+    }
+    if (!ageConfirmed) {
+      setAgeError(
+        `Please confirm that you are at least ${effectiveMinimumAge} years old and agree to the Privacy Policy and Terms of Service.`,
+      );
+      return false;
+    }
+    setAgeError(null);
+    return true;
+  };
+
   const onSubmit = async (values: SignUpFormValues) => {
     setSubmitError(null);
     clearAuthError();
+    if (!ensureAgeConfirmed()) {
+      return;
+    }
     try {
       const me = await signupWithEmail({
         fullName: values.full_name,
         email: values.email,
         password: values.password,
+        ageConfirmed: ageConfirmationRequired ? ageConfirmed : undefined,
       });
       navigate(resolvePostAuthDestination(me), { replace: true });
     } catch (err) {
@@ -60,9 +86,14 @@ export function SignUpPage() {
   const handleGoogleSignUp = async () => {
     setSubmitError(null);
     clearAuthError();
+    if (!ensureAgeConfirmed()) {
+      return;
+    }
     setGooglePending(true);
     try {
-      const me = await loginWithGoogle();
+      const me = await loginWithGoogle({
+        ageConfirmed: ageConfirmationRequired ? ageConfirmed : undefined,
+      });
       navigate(resolvePostAuthDestination(me), { replace: true });
     } catch (err) {
       setSubmitError(err instanceof Error ? err.message : "Google sign-up failed.");
@@ -162,6 +193,61 @@ export function SignUpPage() {
               {...register("confirmPassword")}
             />
           </FormField>
+
+          {ageConfirmationRequired ? (
+            <div className="space-y-1.5 rounded-md border border-border bg-background/60 p-3">
+              <label
+                htmlFor="signup-age-confirmed"
+                className="flex cursor-pointer items-start gap-2.5 text-xs leading-relaxed text-foreground"
+              >
+                <Checkbox
+                  id="signup-age-confirmed"
+                  checked={ageConfirmed}
+                  disabled={busy}
+                  aria-describedby={ageError ? "signup-age-error" : "signup-age-note"}
+                  aria-invalid={Boolean(ageError)}
+                  onChange={(e) => {
+                    setAgeConfirmed(e.target.checked);
+                    if (e.target.checked) {
+                      setAgeError(null);
+                    }
+                  }}
+                />
+                <span>
+                  I confirm that I am at least <strong>{effectiveMinimumAge} years old</strong> and
+                  agree to the{" "}
+                  <Link to="/privacy" className="font-medium text-primary hover:underline">
+                    Privacy Policy
+                  </Link>{" "}
+                  and{" "}
+                  <Link to="/terms" className="font-medium text-primary hover:underline">
+                    Terms of Service
+                  </Link>
+                  .
+                </span>
+              </label>
+              <p id="signup-age-note" className="pl-6 text-[11px] text-muted-foreground">
+                Self-declaration only (not identity or age verification).
+              </p>
+              {ageError && (
+                <p id="signup-age-error" role="alert" className="pl-6 text-xs text-danger">
+                  {ageError}
+                </p>
+              )}
+            </div>
+          ) : (
+            <p className="text-xs leading-relaxed text-muted-foreground">
+              Review our draft{" "}
+              <Link to="/privacy" className="font-medium text-primary hover:underline">
+                Privacy Policy
+              </Link>{" "}
+              and{" "}
+              <Link to="/terms" className="font-medium text-primary hover:underline">
+                Terms of Service
+              </Link>
+              . Minimum-age confirmation stays disabled until confirmed by owner/legal review.
+            </p>
+          )}
 
           <Button type="submit" className="w-full" disabled={busy}>
             {isSubmitting ? "Creating account..." : "Create account"}

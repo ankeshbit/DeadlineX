@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, ArrowRight, CheckCircle2 } from "lucide-react";
-import { useLocation, useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 
 import { resolvePostAuthDestination } from "@/components/auth/RouteGuards";
 import { AppShell } from "@/components/common/AppShell";
@@ -736,6 +736,18 @@ export function OnboardingPage() {
             </CardContent>
           </Card>
         )}
+
+        <p className="text-center text-xs text-muted-foreground">
+          Questions on how academic profile and reminder fields are used? Read our{" "}
+          <Link to="/privacy" className="font-medium text-primary hover:underline">
+            Privacy Policy
+          </Link>{" "}
+          and{" "}
+          <Link to="/terms" className="font-medium text-primary hover:underline">
+            Terms of Service
+          </Link>
+          .
+        </p>
       </div>
     </AppShell>
   );

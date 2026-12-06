@@ -117,6 +117,18 @@ export function LoginPage() {
           </Button>
         </form>
 
+        <p className="text-center text-xs text-muted-foreground">
+          Review our{" "}
+          <Link to="/privacy" className="font-medium text-primary hover:underline">
+            Privacy Policy
+          </Link>{" "}
+          and{" "}
+          <Link to="/terms" className="font-medium text-primary hover:underline">
+            Terms of Service
+          </Link>
+          .
+        </p>
+
         <p className="text-center text-sm text-muted-foreground">
           New to DeadlineX?{" "}
           <Link to="/signup" className="font-medium text-primary hover:underline">

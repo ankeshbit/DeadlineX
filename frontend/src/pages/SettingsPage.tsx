@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Download, Plus, ShieldCheck, X } from "lucide-react";
+import { Link } from "react-router-dom";
 
 import { AppShell } from "@/components/common/AppShell";
 import { ErrorState, FormErrorBanner, FormField, FormSectionSkeleton } from "@/components/common/StateViews";
@@ -401,9 +402,17 @@ export function SettingsPage() {
             {exportSuccess && <Alert variant="success">{exportSuccess}</Alert>}
 
             <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-              <span className="text-xs text-muted-foreground">
-                Downloads as a versioned JSON document for your own records.
-              </span>
+              <div className="space-y-1 text-xs text-muted-foreground">
+                <p>Downloads as a versioned JSON document for your own records.</p>
+                <p className="flex flex-wrap items-center gap-3">
+                  <Link to="/privacy" className="font-medium text-primary hover:underline">
+                    Privacy Policy
+                  </Link>
+                  <Link to="/terms" className="font-medium text-primary hover:underline">
+                    Terms of Service
+                  </Link>
+                </p>
+              </div>
               <Button
                 type="button"
                 variant="outline"

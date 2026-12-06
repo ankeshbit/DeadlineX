@@ -151,3 +151,15 @@ This log records all resolved ambiguities from `prd.md`, architectural defaults,
   2. Standardize controlled local benchmarking with `k6` (`scripts/load/seed_load_data.py` + `scripts/load/beta_load_test.js`) cleanly separating seeded fixtures from developer databases via `--cleanup` and reporting exact local Docker metrics in `docs/operations/LOAD_TEST_REPORT.md` without extrapolating to unmeasured production tiers.
   3. Organize zero-cost operational runbooks under `docs/operations/` (`BACKUP_RESTORE.md`, `INCIDENT_RESPONSE.md`, `MONITORING_CHECKLIST.md`, `LOAD_TEST_REPORT.md`) grounded exclusively in implemented endpoints (`/healthz`, `/readyz`), Celery inspection/recovery tasks, Neon PITR/branch isolation steps, and PostgreSQL diagnostics.
 
+---
+
+## DEC-019: P4-04 Draft Legal Routes & Configurable Unactivated `MINIMUM_AGE`
+
+- **Status:** Approved (Software Implementation); Pending Owner/Legal Sign-Off Before Launch
+- **Context:** `P4-04` requires `/privacy`, `/terms`, and an age-confirmation gate consistent with actual code behavior. While PRD §17.4 references a draft `17+` audience, both PRD §2701 (#6) and `DEC-009` (#5) explicitly keep `17+` vs `18+` unresolved pending owner & DPDP Act 2023 legal review. Silently hardcoding `17` or `18` violates product/legal safety rules.
+- **Decision:**
+  1. Publish draft `/privacy` and `/terms` pages transparently reflecting implemented data collection, optional vs required profile fields, Firebase/Neon/Redis/email providers, `deadlinex-theme` + Firebase browser storage, `GET /v1/me/export` / `DELETE /v1/me` (and backup/audit/report retention realities), conservative liability disclaimers, and explicit placeholder constants (`LEGAL_PLACEHOLDERS` in `frontend/src/lib/legal.ts`).
+  2. Introduce `MINIMUM_AGE` (`Settings.minimum_age: int | None = None`) and `VITE_MINIMUM_AGE` (`parseMinimumAge()`), defaulting to `None`/`null` (**disabled**) so no arbitrary minimum age is activated until owner and legal counsel explicitly confirm `17+` vs `18+`. Invalid/unknown values never fall back to a guessed integer (`Settings` raises validation error; frontend `parseMinimumAge` returns `null`).
+  3. Add reversible migration `0007_p4_04_age_confirmation` storing only `users.age_confirmed_at` (`TIMESTAMPTZ NULL`) and `users.age_confirmed_minimum` (`SMALLINT NULL`)—never Date of Birth—and enforcing self-declaration across email/password and Google registration (`POST /v1/auth/sync`) whenever `MINIMUM_AGE` is configured.
+
+

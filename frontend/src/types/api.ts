@@ -39,6 +39,8 @@ export interface AuthSyncOut {
   email_verified: boolean;
   role: UserRole;
   onboarding_completed: boolean;
+  age_confirmed_at?: string | null;
+  age_confirmed_minimum?: number | null;
 }
 
 export interface UserProfileSummaryOut {
@@ -60,6 +62,8 @@ export interface MeOut {
   role: UserRole;
   status: UserStatus;
   onboarding_completed: boolean;
+  age_confirmed_at?: string | null;
+  age_confirmed_minimum?: number | null;
   profile: UserProfileSummaryOut | null;
 }
 

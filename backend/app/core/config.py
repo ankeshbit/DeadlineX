@@ -53,6 +53,8 @@ class Settings(BaseSettings):
 
     cursor_signing_secret: str = "replace-with-local-dev-cursor-secret"
     max_request_body_bytes: int = Field(default=1_048_576, ge=4096, le=10_485_760)
+    # Disabled (None) until owner/legal confirms 17+ vs 18+ under DPDP Act 2023.
+    minimum_age: int | None = None
     match_refresh_max_requests: int = Field(default=10, ge=1, le=200)
     match_refresh_window_seconds: int = Field(default=60, ge=1, le=3600)
     rate_limit_auth_sync_max_requests: int = Field(default=30, ge=1, le=1000)
@@ -127,6 +129,31 @@ class Settings(BaseSettings):
         if isinstance(value, str) and value.strip() == "":
             return None
         return value
+
+    @field_validator("minimum_age", mode="before")
+    @classmethod
+    def _validate_minimum_age(cls, value: object) -> int | None:
+        if value is None:
+            return None
+        if isinstance(value, bool):
+            raise ValueError("MINIMUM_AGE must be an integer between 13 and 100, or unset.")
+        if isinstance(value, int):
+            parsed = value
+        elif isinstance(value, str):
+            cleaned = value.strip()
+            if not cleaned:
+                return None
+            if not cleaned.isdigit():
+                raise ValueError(
+                    "MINIMUM_AGE must be an integer between 13 and 100 (or unset until confirmed)."
+                )
+            parsed = int(cleaned)
+        else:
+            raise ValueError("MINIMUM_AGE must be an integer between 13 and 100, or unset.")
+
+        if parsed < 13 or parsed > 100:
+            raise ValueError("MINIMUM_AGE must be between 13 and 100 when configured.")
+        return parsed
 
     @property
     def cors_origin_list(self) -> list[str]:

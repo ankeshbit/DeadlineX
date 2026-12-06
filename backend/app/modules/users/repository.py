@@ -1,9 +1,10 @@
 """PostgreSQL queries for User entities."""
 
+from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session, selectinload
 
@@ -43,27 +44,39 @@ def upsert_synced_user(
     firebase_uid: str,
     email: str,
     email_verified: bool,
+    age_confirmed_at: datetime | None = None,
+    age_confirmed_minimum: int | None = None,
 ) -> User:
     """Idempotently insert or update a Firebase-authenticated user without changing role/status."""
     now = utcnow()
+    insert_values: dict[str, object] = {
+        "firebase_uid": firebase_uid,
+        "email": email,
+        "email_verified": email_verified,
+        "role": "student",
+        "status": "active",
+        "last_login_at": now,
+    }
+    update_set: dict[str, object] = {
+        "email": email,
+        "email_verified": email_verified,
+        "last_login_at": now,
+        "updated_at": now,
+    }
+    if age_confirmed_at is not None and age_confirmed_minimum is not None:
+        insert_values["age_confirmed_at"] = age_confirmed_at
+        insert_values["age_confirmed_minimum"] = age_confirmed_minimum
+        update_set["age_confirmed_at"] = func.coalesce(User.age_confirmed_at, age_confirmed_at)
+        update_set["age_confirmed_minimum"] = func.greatest(
+            func.coalesce(User.age_confirmed_minimum, 0), age_confirmed_minimum
+        )
+
     stmt = (
         pg_insert(User)
-        .values(
-            firebase_uid=firebase_uid,
-            email=email,
-            email_verified=email_verified,
-            role="student",
-            status="active",
-            last_login_at=now,
-        )
+        .values(**insert_values)
         .on_conflict_do_update(
             index_elements=[User.firebase_uid],
-            set_={
-                "email": email,
-                "email_verified": email_verified,
-                "last_login_at": now,
-                "updated_at": now,
-            },
+            set_=update_set,
         )
         .returning(User)
     )

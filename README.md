@@ -342,7 +342,8 @@ See [docs/PRODUCTION_READINESS_AUDIT.md](docs/PRODUCTION_READINESS_AUDIT.md) and
 - [docs/DECISIONS.md](docs/DECISIONS.md) — Key technical & product decisions
 - [docs/IMPLEMENTATION_PLAN.md](docs/IMPLEMENTATION_PLAN.md) — Phased implementation plan
 - [docs/PRODUCTION_READINESS_AUDIT.md](docs/PRODUCTION_READINESS_AUDIT.md) — Security & readiness audit (`P3-02`)
-- [docs/LAUNCH_CHECKLIST.md](docs/LAUNCH_CHECKLIST.md) — Pre-launch verification checklist (`P3-02`, updated `P4-05`)
+- [docs/LAUNCH_CHECKLIST.md](docs/LAUNCH_CHECKLIST.md) — Pre-launch verification checklist (`P3-02`, updated `P4-05` / `P4-04`)
+- [docs/LEGAL_REVIEW_CHECKLIST.md](docs/LEGAL_REVIEW_CHECKLIST.md) — Legal, Privacy Policy (`/privacy`), Terms (`/terms`), & `MINIMUM_AGE` sign-off checklist (`P4-04`)
 - [docs/operations/BACKUP_RESTORE.md](docs/operations/BACKUP_RESTORE.md) — Neon PITR, Redis, and Celery backup/restore runbook (`P4-05`)
 - [docs/operations/INCIDENT_RESPONSE.md](docs/operations/INCIDENT_RESPONSE.md) — Production incident playbooks (`P4-05`)
 - [docs/operations/MONITORING_CHECKLIST.md](docs/operations/MONITORING_CHECKLIST.md) — Health, Celery worker, and SQL diagnostics checklist (`P4-05`)

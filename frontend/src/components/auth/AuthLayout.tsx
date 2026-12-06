@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { Moon, Sun } from "lucide-react";
 import { Link } from "react-router-dom";
 
+import { LegalFooter } from "@/components/common/LegalFooter";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { useTheme } from "@/providers/ThemeProvider";
@@ -47,6 +48,8 @@ export function AuthLayout({
           <CardContent>{children}</CardContent>
         </Card>
       </main>
+
+      <LegalFooter />
     </div>
   );
 }

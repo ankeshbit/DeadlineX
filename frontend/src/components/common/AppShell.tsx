@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { Link, NavLink, useNavigate } from "react-router-dom";
 
+import { LegalFooter } from "@/components/common/LegalFooter";
 import { VerificationBanner } from "@/components/common/VerificationBanner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -63,7 +64,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   };
 
   return (
-    <div className="min-h-screen bg-background text-foreground">
+    <div className="flex min-h-screen flex-col bg-background text-foreground">
       <header className="sticky top-0 z-30 border-b border-border bg-surface/95 backdrop-blur">
         <div className="mx-auto flex h-14 max-w-[1200px] items-center justify-between px-4 sm:px-6">
           <div className="flex items-center gap-3">
@@ -141,7 +142,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         )}
       </header>
 
-      <div className="mx-auto flex max-w-[1200px] gap-6 px-4 py-6 pb-24 sm:px-6 lg:pb-8">
+      <div className="mx-auto flex w-full max-w-[1200px] flex-1 gap-6 px-4 py-6 pb-24 sm:px-6 lg:pb-8">
         <aside className="hidden w-56 shrink-0 lg:block">
           <nav aria-label="Primary navigation" className="sticky top-20 space-y-1">
             {navItems.map((item) => {
@@ -172,6 +173,8 @@ export function AppShell({ children }: { children: ReactNode }) {
           {children}
         </main>
       </div>
+
+      <LegalFooter className="pb-20 lg:pb-4" />
 
       <nav
         aria-label="Mobile bottom navigation"

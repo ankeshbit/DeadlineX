@@ -125,8 +125,11 @@ export const queryKeys = {
 
 export function createDeadlineXApi(client: ApiClient) {
   return {
-    syncAuth: (): Promise<AuthSyncOut> =>
-      client.request<AuthSyncOut>("/v1/auth/sync", { method: "POST" }),
+    syncAuth: (payload?: { age_confirmed?: boolean }): Promise<AuthSyncOut> =>
+      client.request<AuthSyncOut>(
+        "/v1/auth/sync",
+        payload !== undefined ? { method: "POST", body: payload } : { method: "POST" },
+      ),
 
     getMe: (): Promise<MeOut> => client.request<MeOut>("/v1/me"),
 

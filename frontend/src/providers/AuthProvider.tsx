@@ -25,8 +25,13 @@ export interface AuthContextValue {
   authError: string | null;
   clearAuthError: () => void;
   loginWithEmail: (email: string, password: string) => Promise<MeOut>;
-  signupWithEmail: (input: { fullName: string; email: string; password: string }) => Promise<MeOut>;
-  loginWithGoogle: () => Promise<MeOut>;
+  signupWithEmail: (input: {
+    fullName: string;
+    email: string;
+    password: string;
+    ageConfirmed?: boolean;
+  }) => Promise<MeOut>;
+  loginWithGoogle: (options?: { ageConfirmed?: boolean }) => Promise<MeOut>;
   logout: () => Promise<void>;
   resendVerification: () => Promise<void>;
   refreshVerification: () => Promise<MeOut | null>;
@@ -106,14 +111,16 @@ export function AuthProvider({
   const syncUserSession = useCallback(
     async (
       fbUser: AuthSessionUser,
-      options: { force?: boolean } = {},
+      options: { force?: boolean; ageConfirmed?: boolean } = {},
     ): Promise<MeOut> => {
       if (!options.force && inFlightSyncRef.current?.uid === fbUser.uid) {
         return inFlightSyncRef.current.promise;
       }
 
       const promise = (async () => {
-        await api.syncAuth();
+        await api.syncAuth(
+          options.ageConfirmed ? { age_confirmed: true } : undefined,
+        );
         const me = await api.getMe();
         lastSyncedUidRef.current = fbUser.uid;
         setFirebaseUser(fbUser);
@@ -193,17 +200,19 @@ export function AuthProvider({
       fullName,
       email,
       password,
+      ageConfirmed,
     }: {
       fullName: string;
       email: string;
       password: string;
+      ageConfirmed?: boolean;
     }): Promise<MeOut> => {
       setAuthError(null);
       suppressListenerSyncRef.current = true;
       try {
         const fbUser = await authClient.signUpWithEmail(email, password, fullName);
         await authClient.getIdToken(true);
-        return await syncUserSession(fbUser, { force: true });
+        return await syncUserSession(fbUser, { force: true, ageConfirmed });
       } catch (err) {
         const message = err instanceof ApiError ? err.message : mapFirebaseError(err);
         setAuthError(message);
@@ -215,20 +224,26 @@ export function AuthProvider({
     [authClient, syncUserSession],
   );
 
-  const loginWithGoogle = useCallback(async (): Promise<MeOut> => {
-    setAuthError(null);
-    suppressListenerSyncRef.current = true;
-    try {
-      const fbUser = await authClient.signInWithGoogle();
-      return await syncUserSession(fbUser, { force: true });
-    } catch (err) {
-      const message = err instanceof ApiError ? err.message : mapFirebaseError(err);
-      setAuthError(message);
-      throw new Error(message);
-    } finally {
-      suppressListenerSyncRef.current = false;
-    }
-  }, [authClient, syncUserSession]);
+  const loginWithGoogle = useCallback(
+    async (options?: { ageConfirmed?: boolean }): Promise<MeOut> => {
+      setAuthError(null);
+      suppressListenerSyncRef.current = true;
+      try {
+        const fbUser = await authClient.signInWithGoogle();
+        return await syncUserSession(fbUser, {
+          force: true,
+          ageConfirmed: options?.ageConfirmed,
+        });
+      } catch (err) {
+        const message = err instanceof ApiError ? err.message : mapFirebaseError(err);
+        setAuthError(message);
+        throw new Error(message);
+      } finally {
+        suppressListenerSyncRef.current = false;
+      }
+    },
+    [authClient, syncUserSession],
+  );
 
   const logout = useCallback(async () => {
     suppressListenerSyncRef.current = true;
