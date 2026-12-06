@@ -128,3 +128,14 @@ This log records all resolved ambiguities from `prd.md`, architectural defaults,
   1. Implement `GET /v1/me/export` synchronously inside `app/modules/users/export.py` returning a pretty-printed UTF-8 JSON attachment (`Content-Disposition: attachment; filename="deadlinex-data-export-YYYY-MM-DD.json"`, `Cache-Control: no-store`) adhering to `schema_version = "1.0.0"`, explicit UTC ISO 8601 timestamps, and explicit `null` values where optional database fields are unset (never inventing defaults for missing profile fields).
   2. Enforce strict database-level `user_id` ownership using bounded eager-loaded queries (zero N+1 queries and zero mutations to profiles, applications, reminders, or notifications), and append one minimal PII-free `audit_logs` record (`action="user.data_exported"`, `after={"schema_version": "1.0.0"}`).
   3. Exclude sensitive internals and third-party data: omit `firebase_uid`, tokens/secrets, email-channel diagnostic records (`last_error`, `provider_message_id`, `dedupe_key`), `applications.history.actor_user_id`, opportunity internal scoring/creator metadata, report moderation `admin_notes`/`assigned_admin_id`/`resolved_by`, and any other users' records. Protect the endpoint with Redis fixed-window rate limiting (`RATE_LIMIT_DATA_EXPORT_MAX_REQUESTS=5` per `3600` seconds).
+
+---
+
+## DEC-017: P4-02 Read-Side Audit Log Redaction, Overview Consolidation, and SQL Aggregation
+
+- **Status:** Approved
+- **Context:** PRD §14.2 listed `/v1/admin/audit-logs`, `/v1/admin/overview`, and `/v1/admin/analytics?from=&to=`, while `P4-02` specifies read-only redacted audit inspection (`/v1/admin/audit-logs`, `/v1/admin/audit-logs/{audit_id}`) and a combined SQL-aggregated overview (`/v1/admin/analytics/overview?date_from=&date_to=`) without adding unnecessary migrations or external analytics services.
+- **Decision:**
+  1. Reuse the existing append-only `audit_logs` table (`0001_initial_initial_schema`) with existing indexes (`ix_audit_logs_actor_created`, `ix_audit_logs_entity`) and expose strictly read-only `GET` endpoints (`PATCH`/`PUT`/`DELETE`/`POST` disallowed). Keep audit writers unchanged and apply recursive read-side redaction (`redact_audit_payload`) to mask secret keys, bearer tokens, URL credentials, and raw `ip`/`user_agent`/`email` fields (using masked actor labels `ab***@domain`).
+  2. Consolidate platform KPIs, breakdown counts, ingestion source health/run outcomes, and stored daily registration trends (`date_trunc('day', timezone('UTC', users.created_at))`) inside `GET /v1/admin/analytics/overview`, executing SQL aggregates directly in PostgreSQL without loading full tables into Python or fabricating zero-activity historical rows outside stored DB timestamps.
+  3. Product eligibility-mismatch `"Was this wrong?"` feedback (`events` table) and duplicate-merge remain tracked separately outside `P4-02`.

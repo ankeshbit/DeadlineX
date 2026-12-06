@@ -141,3 +141,13 @@ Every domain module follows:
   - Serializes `UserDataExportOut` (`schema_version = "1.0.0"`, UTC ISO 8601 timestamps, explicit `null` for unset fields) as an attachment (`Content-Disposition: attachment; filename="deadlinex-data-export-YYYY-MM-DD.json"`, `Cache-Control: no-store`) and appends a single PII-free `audit_logs` record (`user.data_exported`).
 - **Frontend UI (`frontend/src/pages/SettingsPage.tsx`, `frontend/src/lib/apiClient.ts`):**
   - Adds `ApiClient.downloadFile` reusing token refresh and session-expiry (`401`) handling cleanly, paired with a **Privacy & Data Export** (`Download My Data`) card on `SettingsPage` featuring loading states, duplicate-click guards, error/rate-limit banners, and toast confirmation.
+
+---
+
+## Admin Audit Logs & Analytics Overview (`P4-02`)
+
+- **Backend Module (`backend/app/modules/admin/audit.py`, `analytics.py`, `router.py`):**
+  - Read-only `GET /v1/admin/audit-logs` and `GET /v1/admin/audit-logs/{audit_id}` (strict `require_admin`, no write/delete routes) filter by `action`, `actor_user_id`, `entity_type`, `entity_id`, validated UTC `date_from`/`date_to` window, and safe escaped search (`q`), while stripping raw `ip`, `user_agent`, and raw actor emails (`mask_actor_email`) and recursively redacting secrets/credentials inside `before`/`after` JSONB payloads (`redact_audit_payload`).
+  - `GET /v1/admin/analytics/overview` computes all user, catalog, engagement, moderation, ingestion health, and stored window-activity metrics strictly via SQL aggregate queries (`GROUP BY`, conditional `COUNT`, UTC `date_trunc`) without loading tables into memory or fabricating unstored days.
+- **Frontend UI (`frontend/src/pages/AdminAnalyticsPage.tsx`, `AdminAuditLogsPage.tsx`, `AdminSubnav.tsx`):**
+  - Protected inside `<RequireAdmin />` at `/admin/analytics` and `/admin/audit-logs`, displaying separated Current Totals vs Selected Window Activity, category/status/application distributions, ingestion health, and filterable/paginated redacted audit event inspection.

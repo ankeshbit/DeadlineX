@@ -1595,10 +1595,11 @@ GET
 Submission queue
 GET
 /v1/admin/audit-logs
-Audit viewer (filters)
+Immutable audit viewer (filters, sort, server-redacted; `GET /v1/admin/audit-logs/{id}` detail)
+Admin
 GET
-/v1/admin/analytics?from=&to=
-Basic platform metrics
+/v1/admin/analytics/overview?date_from=&date_to=
+SQL-aggregated platform totals, breakdowns, ingestion health, and window trends (`DEC-017`)
 Source management (Admin)
 Method
 URL

@@ -1110,3 +1110,118 @@ export interface AdminReportDismissIn {
   dismiss_sibling_reports?: boolean;
 }
 
+export type AuditLogSort = "newest" | "oldest";
+
+export interface AdminAuditLogOut {
+  id: string;
+  created_at: string;
+  actor_user_id: string | null;
+  actor_role: UserRole | null;
+  actor_label: string;
+  action: string;
+  entity_type: string;
+  entity_id: string | null;
+  before: Record<string, unknown> | null;
+  after: Record<string, unknown> | null;
+}
+
+export interface AdminAuditLogListOut {
+  items: AdminAuditLogOut[];
+  total: number;
+  limit: number;
+  offset: number;
+  available_actions: string[];
+  available_entity_types: string[];
+}
+
+export interface AdminAuditLogsParams {
+  action?: string;
+  actor_user_id?: string;
+  entity_type?: string;
+  entity_id?: string;
+  date_from?: string;
+  date_to?: string;
+  q?: string;
+  sort?: AuditLogSort;
+  limit?: number;
+  offset?: number;
+}
+
+export interface AnalyticsBucketCountOut {
+  key: string;
+  count: number;
+}
+
+export interface AnalyticsCategoryCountOut {
+  category_id: string;
+  slug: string;
+  name: string;
+  count: number;
+}
+
+export interface AnalyticsDailyRegistrationOut {
+  date: string;
+  count: number;
+}
+
+export interface AnalyticsSourceHealthOut {
+  id: string;
+  name: string;
+  source_type: string;
+  enabled: boolean;
+  consecutive_failures: number;
+  last_attempted_at: string | null;
+  last_success_at: string | null;
+  last_failure_at: string | null;
+}
+
+export interface AdminAnalyticsOverviewOut {
+  generated_at: string;
+  window: {
+    date_from: string;
+    date_to: string;
+  };
+  users: {
+    total_users: number;
+    active_users: number;
+    verified_users: number;
+    onboarded_users: number;
+  };
+  opportunities: {
+    total_opportunities: number;
+    archived_opportunities: number;
+    active_opportunities: number;
+    expired_opportunities: number;
+    by_verification_status: AnalyticsBucketCountOut[];
+    by_category: AnalyticsCategoryCountOut[];
+  };
+  engagement: {
+    total_saved_opportunities: number;
+    total_applications: number;
+    applications_by_status: AnalyticsBucketCountOut[];
+  };
+  moderation: {
+    open_reports_count: number;
+    open_scam_reports_count: number;
+  };
+  ingestion: {
+    total_sources: number;
+    enabled_sources: number;
+    failing_sources: number;
+    runs_in_window_by_status: AnalyticsBucketCountOut[];
+    sources: AnalyticsSourceHealthOut[];
+  };
+  activity_in_window: {
+    new_users: number;
+    new_opportunities: number;
+    new_applications: number;
+    new_reports: number;
+    registration_trend: AnalyticsDailyRegistrationOut[];
+  };
+}
+
+export interface AdminAnalyticsParams {
+  date_from?: string;
+  date_to?: string;
+}
+

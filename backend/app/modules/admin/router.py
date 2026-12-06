@@ -8,6 +8,8 @@ from sqlalchemy.orm import Session
 
 from app.core.db import get_db
 from app.core.security import extract_request_audit_metadata, require_admin
+from app.modules.admin import analytics as admin_analytics
+from app.modules.admin import audit as admin_audit
 from app.modules.admin import service as admin_service
 from app.modules.opportunities.schemas import (
     AdminOpportunityDetailOut,
@@ -130,4 +132,66 @@ def reject_admin_opportunity(
         payload=payload,
         ip=ip,
         user_agent=user_agent,
+    )
+
+
+insights_router = APIRouter(prefix="/v1/admin", tags=["admin"])
+
+
+@insights_router.get("/audit-logs", response_model=admin_audit.AdminAuditLogListOut)
+def read_admin_audit_logs(
+    _admin_user: Annotated[User, Depends(require_admin)],
+    db: Annotated[Session, Depends(get_db)],
+    action: Annotated[str | None, Query(max_length=120)] = None,
+    actor_user_id: Annotated[UUID | None, Query()] = None,
+    entity_type: Annotated[str | None, Query(max_length=80)] = None,
+    entity_id: Annotated[UUID | None, Query()] = None,
+    date_from: Annotated[str | None, Query(max_length=64)] = None,
+    date_to: Annotated[str | None, Query(max_length=64)] = None,
+    q: Annotated[str | None, Query(max_length=200)] = None,
+    sort: Annotated[Literal["newest", "oldest"], Query()] = "newest",
+    limit: Annotated[int, Query(ge=1, le=50)] = 20,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> admin_audit.AdminAuditLogListOut:
+    """List redacted immutable audit log entries with filters and pagination."""
+    return admin_audit.list_audit_logs(
+        db,
+        action=action,
+        actor_user_id=actor_user_id,
+        entity_type=entity_type,
+        entity_id=entity_id,
+        date_from=date_from,
+        date_to=date_to,
+        q=q,
+        sort=sort,
+        limit=limit,
+        offset=offset,
+    )
+
+
+@insights_router.get("/audit-logs/{audit_id}", response_model=admin_audit.AdminAuditLogOut)
+def read_admin_audit_log_detail(
+    audit_id: UUID,
+    _admin_user: Annotated[User, Depends(require_admin)],
+    db: Annotated[Session, Depends(get_db)],
+) -> admin_audit.AdminAuditLogOut:
+    """Inspect a single redacted audit log entry."""
+    return admin_audit.get_audit_log_detail(db, audit_id=audit_id)
+
+
+@insights_router.get(
+    "/analytics/overview",
+    response_model=admin_analytics.AdminAnalyticsOverviewOut,
+)
+def read_admin_analytics_overview(
+    _admin_user: Annotated[User, Depends(require_admin)],
+    db: Annotated[Session, Depends(get_db)],
+    date_from: Annotated[str | None, Query(max_length=64)] = None,
+    date_to: Annotated[str | None, Query(max_length=64)] = None,
+) -> admin_analytics.AdminAnalyticsOverviewOut:
+    """Return SQL-aggregated platform totals, breakdowns, ingestion health, and window trends."""
+    return admin_analytics.get_analytics_overview(
+        db,
+        date_from=date_from,
+        date_to=date_to,
     )

@@ -1,4 +1,4 @@
-import { Database, Inbox, ShieldAlert, ShieldCheck } from "lucide-react";
+import { BarChart3, Database, History, Inbox, ShieldAlert, ShieldCheck } from "lucide-react";
 import { NavLink } from "react-router-dom";
 
 import { cn } from "@/lib/utils";
@@ -8,6 +8,8 @@ const ADMIN_TABS = [
   { to: "/admin/reports", label: "Reports Queue", icon: ShieldAlert, end: false },
   { to: "/admin/sources", label: "Ingestion Sources", icon: Database, end: false },
   { to: "/admin/ingestion", label: "Review Submissions", icon: Inbox, end: false },
+  { to: "/admin/analytics", label: "Analytics", icon: BarChart3, end: false },
+  { to: "/admin/audit-logs", label: "Audit Logs", icon: History, end: false },
 ] as const;
 
 export function AdminSubnav() {

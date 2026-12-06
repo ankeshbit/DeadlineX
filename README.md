@@ -2,7 +2,7 @@
 
 Opportunity discovery, transparent eligibility matching, application tracking, and reliable deadline reminders for Indian college students.
 
-> **Current status:** Phase 3 Complete + `P4-01` (Reporting & Moderation) and `P4-03` (User Data Export & Privacy Controls) implemented on `main`.
+> **Current status:** Phase 3 Complete + `P4-01` (Reporting & Moderation), `P4-02` (Admin Audit Logs & Analytics), and `P4-03` (User Data Export & Privacy Controls) implemented on `main`.
 
 ---
 

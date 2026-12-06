@@ -16,6 +16,7 @@ from app.core.db import dispose_app_db_state, init_app_db_state
 from app.core.errors import _envelope_response, register_exception_handlers
 from app.core.health import router as health_router
 from app.core.logging import configure_logging, request_id_ctx
+from app.modules.admin.router import insights_router as admin_insights_router
 from app.modules.admin.router import router as admin_router
 from app.modules.applications.router import router as applications_router
 from app.modules.auth.router import router as auth_router
@@ -155,6 +156,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(notifications_router)
     application.include_router(reports_router)
     application.include_router(admin_router)
+    application.include_router(admin_insights_router)
     application.include_router(sources_router)
     return application
 

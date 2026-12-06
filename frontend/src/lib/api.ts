@@ -1,5 +1,10 @@
 import { apiClient, type ApiClient } from "@/lib/apiClient";
 import type {
+  AdminAnalyticsOverviewOut,
+  AdminAnalyticsParams,
+  AdminAuditLogListOut,
+  AdminAuditLogOut,
+  AdminAuditLogsParams,
   AdminOpportunityDetailOut,
   AdminOpportunityListOut,
   AdminOpportunityListParams,
@@ -104,6 +109,10 @@ export const queryKeys = {
   adminReportsSummary: ["adminReportsSummary"] as const,
   adminReports: (params: AdminReportsListParams = {}) => ["adminReports", params] as const,
   adminReportDetail: (id: string) => ["adminReportDetail", id] as const,
+  adminAuditLogs: (params: AdminAuditLogsParams = {}) => ["adminAuditLogs", params] as const,
+  adminAuditLogDetail: (id: string) => ["adminAuditLogDetail", id] as const,
+  adminAnalyticsOverview: (params: AdminAnalyticsParams = {}) =>
+    ["adminAnalyticsOverview", params] as const,
   deadlines: (params: Record<string, unknown> = {}) => ["deadlines", params] as const,
   upcomingDeadlines: (days = 30) => ["upcomingDeadlines", days] as const,
   calendar: (month: string, category?: string[]) => ["calendar", month, category ?? []] as const,
@@ -569,6 +578,35 @@ export function createDeadlineXApi(client: ApiClient) {
       client.request<AdminReportDetailOut>(`/v1/admin/reports/${reportId}/dismiss`, {
         method: "POST",
         body: payload,
+      }),
+
+    listAdminAuditLogs: (params: AdminAuditLogsParams = {}): Promise<AdminAuditLogListOut> =>
+      client.request<AdminAuditLogListOut>("/v1/admin/audit-logs", {
+        query: {
+          action: params.action || undefined,
+          actor_user_id: params.actor_user_id || undefined,
+          entity_type: params.entity_type || undefined,
+          entity_id: params.entity_id || undefined,
+          date_from: params.date_from || undefined,
+          date_to: params.date_to || undefined,
+          q: params.q || undefined,
+          sort: params.sort,
+          limit: params.limit,
+          offset: params.offset,
+        },
+      }),
+
+    getAdminAuditLogDetail: (auditId: string): Promise<AdminAuditLogOut> =>
+      client.request<AdminAuditLogOut>(`/v1/admin/audit-logs/${auditId}`),
+
+    getAdminAnalyticsOverview: (
+      params: AdminAnalyticsParams = {},
+    ): Promise<AdminAnalyticsOverviewOut> =>
+      client.request<AdminAnalyticsOverviewOut>("/v1/admin/analytics/overview", {
+        query: {
+          date_from: params.date_from || undefined,
+          date_to: params.date_to || undefined,
+        },
       }),
   };
 }
