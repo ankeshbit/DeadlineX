@@ -1,13 +1,25 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowRight, Briefcase, CheckCircle2, RefreshCw, Settings, User } from "lucide-react";
+import {
+  ArrowRight,
+  Bookmark,
+  Briefcase,
+  CalendarClock,
+  CheckCircle2,
+  ClipboardList,
+  RefreshCw,
+  Settings,
+  User,
+} from "lucide-react";
 import { Link } from "react-router-dom";
 
+import { ApplicationStatusBadge } from "@/components/applications/ApplicationStatusBadge";
 import { AppShell } from "@/components/common/AppShell";
 import { EligibilityBadge } from "@/components/opportunities/EligibilityBadge";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { queryKeys } from "@/lib/api";
+import { formatDeadlineDisplay } from "@/lib/dates";
 import { useAuth } from "@/providers/AuthProvider";
 import { useToast } from "@/providers/ToastProvider";
 
@@ -24,6 +36,11 @@ export function AppHomePage() {
   const topMatchesQuery = useQuery({
     queryKey: queryKeys.matches({ sort: "relevance", limit: 3 }),
     queryFn: () => api.listMyMatches({ sort: "relevance", limit: 3 }),
+  });
+
+  const trackerSummaryQuery = useQuery({
+    queryKey: queryKeys.trackerSummary,
+    queryFn: api.getTrackerSummary,
   });
 
   const refreshMutation = useMutation({
@@ -43,6 +60,16 @@ export function AppHomePage() {
 
   const profile = profileQuery.data;
   const recommendations = topMatchesQuery.data?.items ?? [];
+  const userTimezone = profile?.timezone ?? account?.profile?.timezone ?? "Asia/Kolkata";
+  const savedCount = trackerSummaryQuery.data?.saved_count ?? 0;
+  const activeApplicationsCount = trackerSummaryQuery.data?.active_applications_count ?? 0;
+  const totalApplicationsCount = trackerSummaryQuery.data?.total_applications_count ?? 0;
+  const upcomingDeadlines = Array.isArray(trackerSummaryQuery.data?.upcoming_deadlines)
+    ? trackerSummaryQuery.data.upcoming_deadlines
+    : [];
+  const recentlyUpdated = Array.isArray(trackerSummaryQuery.data?.recently_updated)
+    ? trackerSummaryQuery.data.recently_updated
+    : [];
 
   return (
     <AppShell>
@@ -60,6 +87,147 @@ export function AppHomePage() {
             <CheckCircle2 className="h-3.5 w-3.5" />
             Onboarding complete
           </Badge>
+        </div>
+
+        <div className="grid gap-4 sm:grid-cols-3">
+          <Card>
+            <CardContent className="flex items-center justify-between pt-6">
+              <div>
+                <p className="text-xs font-medium uppercase text-muted-foreground">Saved</p>
+                <p className="mt-1 text-2xl font-semibold">{savedCount}</p>
+              </div>
+              <Button asChild variant="outline" size="sm">
+                <Link to="/saved">
+                  <Bookmark className="h-3.5 w-3.5" />
+                  View saved
+                </Link>
+              </Button>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardContent className="flex items-center justify-between pt-6">
+              <div>
+                <p className="text-xs font-medium uppercase text-muted-foreground">
+                  Active Applications
+                </p>
+                <p className="mt-1 text-2xl font-semibold">{activeApplicationsCount}</p>
+              </div>
+              <Button asChild variant="outline" size="sm">
+                <Link to="/tracker">
+                  <ClipboardList className="h-3.5 w-3.5" />
+                  Open tracker
+                </Link>
+              </Button>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardContent className="flex items-center justify-between pt-6">
+              <div>
+                <p className="text-xs font-medium uppercase text-muted-foreground">
+                  Total Tracked
+                </p>
+                <p className="mt-1 text-2xl font-semibold">{totalApplicationsCount}</p>
+              </div>
+              <Button asChild size="sm">
+                <Link to="/opportunities">
+                  Explore
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </Link>
+              </Button>
+            </CardContent>
+          </Card>
+        </div>
+
+        <div className="grid gap-4 lg:grid-cols-2">
+          <Card>
+            <CardHeader>
+              <CardTitle>Upcoming Tracked Deadlines</CardTitle>
+              <CardDescription>
+                Nearest closing dates across your active tracked applications.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-2.5">
+              {upcomingDeadlines.length === 0 ? (
+                <p className="text-sm text-muted-foreground">
+                  No upcoming deadlines on tracked applications yet.
+                </p>
+              ) : (
+                upcomingDeadlines.map((app) => (
+                  <div
+                    key={app.id}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-background p-3"
+                  >
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <ApplicationStatusBadge status={app.status} />
+                        {app.opportunity.days_remaining !== null && !app.opportunity.is_expired && (
+                          <span className="text-xs font-medium text-foreground">
+                            {app.opportunity.days_remaining}d left
+                          </span>
+                        )}
+                      </div>
+                      <Link
+                        to={`/tracker/${app.id}`}
+                        className="block truncate text-sm font-medium text-foreground hover:text-primary hover:underline"
+                      >
+                        {app.opportunity.title}
+                      </Link>
+                      <p className="flex items-center gap-1 text-xs text-muted-foreground">
+                        <CalendarClock className="h-3.5 w-3.5" />
+                        {formatDeadlineDisplay(
+                          app.opportunity.deadline_at,
+                          app.opportunity.deadline_has_time,
+                          userTimezone,
+                        )}
+                      </p>
+                    </div>
+                    <Button asChild variant="outline" size="sm">
+                      <Link to={`/tracker/${app.id}`}>Open</Link>
+                    </Button>
+                  </div>
+                ))
+              )}
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle>Recently Updated Applications</CardTitle>
+              <CardDescription>
+                Latest edits and status changes from your tracker.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-2.5">
+              {recentlyUpdated.length === 0 ? (
+                <p className="text-sm text-muted-foreground">
+                  No tracked applications yet. Start tracking an opportunity from its detail page.
+                </p>
+              ) : (
+                recentlyUpdated.map((app) => (
+                  <div
+                    key={app.id}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-background p-3"
+                  >
+                    <div className="min-w-0 space-y-1">
+                      <ApplicationStatusBadge status={app.status} />
+                      <Link
+                        to={`/tracker/${app.id}`}
+                        className="block truncate text-sm font-medium text-foreground hover:text-primary hover:underline"
+                      >
+                        {app.opportunity.title}
+                      </Link>
+                      <p className="text-xs text-muted-foreground">{app.opportunity.organization}</p>
+                    </div>
+                    <Button asChild variant="outline" size="sm">
+                      <Link to={`/tracker/${app.id}`}>Manage</Link>
+                    </Button>
+                  </div>
+                ))
+              )}
+            </CardContent>
+          </Card>
         </div>
 
         <Card>

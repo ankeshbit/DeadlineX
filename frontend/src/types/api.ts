@@ -348,6 +348,8 @@ export interface OpportunityDetailOut extends OpportunityCardOut {
   version: number;
   created_at: string;
   updated_at: string;
+  my_application_id?: string | null;
+  my_application_status?: ApplicationStatus | null;
 }
 
 export interface AdminOpportunityOut {
@@ -467,5 +469,131 @@ export interface AdminOpportunityListParams {
   sort?: "newest" | "deadline" | "confidence";
   limit?: number;
   offset?: number;
+}
+
+export type SavedSort = "saved_at" | "deadline";
+
+export interface SavedStatusOut {
+  opportunity_id: string;
+  saved: boolean;
+  saved_at: string | null;
+}
+
+export interface SavedOpportunityItemOut {
+  saved_id: string;
+  saved_at: string;
+  opportunity: OpportunityCardOut;
+}
+
+export interface SavedOpportunityPageOut {
+  items: SavedOpportunityItemOut[];
+  next_cursor: string | null;
+}
+
+export interface SavedOpportunitiesListParams {
+  q?: string;
+  category?: string[];
+  deadline_within_days?: number;
+  no_deadline?: boolean;
+  sort?: SavedSort;
+  limit?: number;
+  cursor?: string | null;
+}
+
+export type ApplicationStatus =
+  | "interested"
+  | "saved"
+  | "preparing"
+  | "applied"
+  | "shortlisted"
+  | "interviewing"
+  | "selected"
+  | "rejected"
+  | "expired";
+
+export type ApplicationSort = "updated_at" | "applied_at" | "deadline";
+
+export interface ApplicationStatusHistoryOut {
+  id: string;
+  application_id: string;
+  actor_user_id: string | null;
+  from_status: ApplicationStatus | null;
+  to_status: ApplicationStatus;
+  note: string | null;
+  changed_at: string;
+}
+
+export interface ApplicationOpportunitySnippetOut {
+  id: string;
+  title: string;
+  organization: string;
+  category: OpportunityCategoryOut;
+  deadline_at: string | null;
+  deadline_has_time: boolean;
+  days_remaining: number | null;
+  is_expired: boolean;
+  is_rolling: boolean;
+  location: string | null;
+  work_mode: WorkMode | null;
+  verification_status: VerificationStatus;
+  application_url: string;
+}
+
+export interface ApplicationOut {
+  id: string;
+  opportunity_id: string;
+  status: ApplicationStatus;
+  applied_at: string | null;
+  notes: string | null;
+  application_url: string | null;
+  effective_application_url: string;
+  created_at: string;
+  updated_at: string;
+  opportunity: ApplicationOpportunitySnippetOut;
+  match: OpportunityMatchSummaryOut | null;
+}
+
+export interface ApplicationDetailOut extends ApplicationOut {
+  history: ApplicationStatusHistoryOut[];
+}
+
+export interface ApplicationPageOut {
+  items: ApplicationOut[];
+  next_cursor: string | null;
+}
+
+export interface ApplicationCreateIn {
+  opportunity_id: string;
+  status?: ApplicationStatus;
+  applied_at?: string | null;
+  notes?: string | null;
+  application_url?: string | null;
+  transition_note?: string | null;
+}
+
+export interface ApplicationUpdateIn {
+  status?: ApplicationStatus;
+  applied_at?: string | null;
+  notes?: string | null;
+  application_url?: string | null;
+  transition_note?: string | null;
+}
+
+export interface ApplicationsListParams {
+  status?: ApplicationStatus[];
+  category?: string[];
+  q?: string;
+  sort?: ApplicationSort;
+  limit?: number;
+  cursor?: string | null;
+}
+
+export interface TrackerSummaryOut {
+  saved_count: number;
+  active_applications_count: number;
+  total_applications_count: number;
+  counts_by_status: Record<string, number>;
+  upcoming_deadlines: ApplicationOut[];
+  recently_updated: ApplicationOut[];
 }
 

@@ -4,6 +4,11 @@ import type {
   AdminOpportunityListOut,
   AdminOpportunityListParams,
   AdminOpportunityOut,
+  ApplicationCreateIn,
+  ApplicationDetailOut,
+  ApplicationPageOut,
+  ApplicationsListParams,
+  ApplicationUpdateIn,
   AuthSyncOut,
   CategoryListOut,
   FilterMetaOut,
@@ -18,9 +23,13 @@ import type {
   OpportunityUpdateIn,
   ProfileOut,
   ProfilePatch,
+  SavedOpportunitiesListParams,
+  SavedOpportunityPageOut,
+  SavedStatusOut,
   SettingsOut,
   SettingsPatch,
   SkillListOut,
+  TrackerSummaryOut,
   UserMatchesListParams,
   UserMatchesPageOut,
   UserSkillsOut,
@@ -40,6 +49,11 @@ export const queryKeys = {
   opportunityDetail: (id: string) => ["opportunityDetail", id] as const,
   opportunityMatch: (id: string) => ["opportunityMatch", id] as const,
   matches: (params: UserMatchesListParams) => ["matches", params] as const,
+  savedOpportunities: (params: SavedOpportunitiesListParams = {}) =>
+    ["savedOpportunities", params] as const,
+  applications: (params: ApplicationsListParams = {}) => ["applications", params] as const,
+  applicationDetail: (id: string) => ["applicationDetail", id] as const,
+  trackerSummary: ["trackerSummary"] as const,
   adminOpportunities: (params: AdminOpportunityListParams) =>
     ["adminOpportunities", params] as const,
   adminOpportunityDetail: (id: string) => ["adminOpportunityDetail", id] as const,
@@ -169,6 +183,69 @@ export function createDeadlineXApi(client: ApiClient) {
         method: "POST",
         body: payload,
       }),
+
+    listSavedOpportunities: (
+      params: SavedOpportunitiesListParams = {},
+    ): Promise<SavedOpportunityPageOut> =>
+      client.request<SavedOpportunityPageOut>("/v1/me/saved-opportunities", {
+        query: {
+          q: params.q,
+          category: params.category,
+          deadline_within_days: params.deadline_within_days,
+          no_deadline: params.no_deadline ? true : undefined,
+          sort: params.sort,
+          limit: params.limit,
+          cursor: params.cursor,
+        },
+      }),
+
+    saveOpportunity: (opportunityId: string): Promise<SavedStatusOut> =>
+      client.request<SavedStatusOut>(`/v1/me/saved-opportunities/${opportunityId}`, {
+        method: "POST",
+      }),
+
+    unsaveOpportunity: (opportunityId: string): Promise<void> =>
+      client.request<void>(`/v1/me/saved-opportunities/${opportunityId}`, {
+        method: "DELETE",
+      }),
+
+    listApplications: (params: ApplicationsListParams = {}): Promise<ApplicationPageOut> =>
+      client.request<ApplicationPageOut>("/v1/me/applications", {
+        query: {
+          status: params.status,
+          category: params.category,
+          q: params.q,
+          sort: params.sort,
+          limit: params.limit,
+          cursor: params.cursor,
+        },
+      }),
+
+    createApplication: (payload: ApplicationCreateIn): Promise<ApplicationDetailOut> =>
+      client.request<ApplicationDetailOut>("/v1/me/applications", {
+        method: "POST",
+        body: payload,
+      }),
+
+    getApplicationDetail: (applicationId: string): Promise<ApplicationDetailOut> =>
+      client.request<ApplicationDetailOut>(`/v1/me/applications/${applicationId}`),
+
+    updateApplication: (
+      applicationId: string,
+      payload: ApplicationUpdateIn,
+    ): Promise<ApplicationDetailOut> =>
+      client.request<ApplicationDetailOut>(`/v1/me/applications/${applicationId}`, {
+        method: "PATCH",
+        body: payload,
+      }),
+
+    deleteApplication: (applicationId: string): Promise<void> =>
+      client.request<void>(`/v1/me/applications/${applicationId}`, {
+        method: "DELETE",
+      }),
+
+    getTrackerSummary: (): Promise<TrackerSummaryOut> =>
+      client.request<TrackerSummaryOut>("/v1/me/tracker-summary"),
   };
 }
 

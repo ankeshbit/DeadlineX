@@ -2,7 +2,7 @@
 
 Opportunity discovery, transparent eligibility matching, application tracking, and reliable deadline reminders for Indian college students.
 
-> **Current status:** Phase 1 — Task `P1-07` (Rule-Based Eligibility Matching & Personalized Recommendations).
+> **Current status:** Phase 1 — Task `P1-08` (Saved Opportunities & Application Tracker). Phase 1 Complete.
 
 ---
 
@@ -227,7 +227,28 @@ DeadlineX evaluates active opportunities against each student's profile determin
 | `POST /v1/me/matches/refresh` | User | Rate-limited match recalculation (`429 rate_limited` on abuse) |
 | `GET /v1/opportunities/{opportunity_id}/match` | User | Full match breakdown, reasons, matched/missing skills, and warnings |
 | `GET /v1/me/matches/{opportunity_id}` | User | Student-scoped alias returning single-opportunity match details |
-| `GET /v1/opportunities` | Optional User | Public feed enriched with persisted `match` summary, `eligibility[]`, `min_score`, and keyset `sort=relevance` |
+| `GET /v1/opportunities` | Optional User | Public feed enriched with persisted `match` summary, `is_saved`, `eligibility[]`, `min_score`, and keyset `sort=relevance` |
+
+---
+
+## Saved Opportunities & Application Tracker (P1-08)
+
+Students can bookmark opportunities and manage full application progress separately (`migration 0003_p1_08_tracker`):
+
+- **Saved Bookmarks (`saved`):** Bookmarking (`POST /v1/me/saved-opportunities/{id}`) is idempotent (`200`) and strictly separate from `applications` (saving never creates an application, and unsaving preserves existing applications).
+- **Application Tracker (`applications`):** Tracks all 9 statuses (`interested`, `saved`, `preparing`, `applied`, `shortlisted`, `interviewing`, `selected`, `rejected`, `expired`), enforces `(user_id, opportunity_id)` uniqueness with `409 conflict`, acquires row locks on updates, and records chronological `application_status_history` entries (`from_status`, `to_status`, `changed_at`, `note`, `actor_user_id`) only on initial creation and real status changes.
+
+| Method & Path | Auth | Purpose |
+|---|---|---|
+| `POST /v1/me/saved-opportunities/{opportunity_id}` | User | Bookmark an active opportunity (idempotent `200`; `/v1/me/saved/{id}` alias) |
+| `DELETE /v1/me/saved-opportunities/{opportunity_id}` | User | Remove bookmark (`204`; `/v1/me/saved/{id}` alias) |
+| `GET /v1/me/saved-opportunities` | User | List saved items with category, deadline, search, sort, and cursor pagination (`/v1/me/saved` alias) |
+| `POST /v1/me/applications` | User | Create a tracked application (`201`; `409 conflict` on duplicate, `404` if unavailable) |
+| `GET /v1/me/applications` | User | Filter by multi-status `status[]`, `category[]`, `q`, `sort`, and cursor pagination |
+| `GET /v1/me/applications/{application_id}` | User | Get owned application details and chronological status history |
+| `PATCH /v1/me/applications/{application_id}` | User | Update status (appends history on real change), `applied_at`, `notes`, or `application_url` |
+| `DELETE /v1/me/applications/{application_id}` | User | Delete owned tracked application (`204`, cascades history) |
+| `GET /v1/me/tracker-summary` | User | Dashboard counts (`saved_count`, active/total/by-status counts), upcoming deadlines, and recent updates |
 
 ---
 

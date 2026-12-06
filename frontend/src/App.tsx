@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { AdminOpportunitiesPage } from "@/pages/AdminOpportunitiesPage";
 import { AppHomePage } from "@/pages/AppHomePage";
+import { ApplicationDetailPage } from "@/pages/ApplicationDetailPage";
 import { ForgotPasswordPage } from "@/pages/ForgotPasswordPage";
 import { LandingPage } from "@/pages/LandingPage";
 import { LoginPage } from "@/pages/LoginPage";
@@ -18,8 +19,10 @@ import { OpportunitiesPage } from "@/pages/OpportunitiesPage";
 import { OpportunityDetailPage } from "@/pages/OpportunityDetailPage";
 import { ProfilePage } from "@/pages/ProfilePage";
 import { ResetPasswordPage } from "@/pages/ResetPasswordPage";
+import { SavedOpportunitiesPage } from "@/pages/SavedOpportunitiesPage";
 import { SettingsPage } from "@/pages/SettingsPage";
 import { SignUpPage } from "@/pages/SignUpPage";
+import { TrackerPage } from "@/pages/TrackerPage";
 import { AuthProvider } from "@/providers/AuthProvider";
 import { ThemeProvider } from "@/providers/ThemeProvider";
 import { ToastProvider } from "@/providers/ToastProvider";
@@ -66,6 +69,9 @@ export function AppRoutes() {
         <Route path="/app" element={<AppHomePage />} />
         <Route path="/opportunities" element={<OpportunitiesPage />} />
         <Route path="/opportunities/:id" element={<OpportunityDetailPage />} />
+        <Route path="/saved" element={<SavedOpportunitiesPage />} />
+        <Route path="/tracker" element={<TrackerPage />} />
+        <Route path="/tracker/:id" element={<ApplicationDetailPage />} />
       </Route>
 
       <Route element={<RequireAdmin />}>

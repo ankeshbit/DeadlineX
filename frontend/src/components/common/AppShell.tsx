@@ -1,6 +1,8 @@
 import { useState, type ReactNode } from "react";
 import {
+  Bookmark,
   Briefcase,
+  ClipboardList,
   Compass,
   LogOut,
   Menu,
@@ -25,6 +27,7 @@ interface NavItem {
   to: string;
   label: string;
   icon: typeof Compass;
+  showInBottomNav?: boolean;
 }
 
 export function AppShell({ children }: { children: ReactNode }) {
@@ -36,14 +39,19 @@ export function AppShell({ children }: { children: ReactNode }) {
   const navItems: NavItem[] = [
     ...(account?.onboarding_completed
       ? [
-          { to: "/app", label: "Overview", icon: Compass },
-          { to: "/opportunities", label: "Opportunities", icon: Briefcase },
+          { to: "/app", label: "Overview", icon: Compass, showInBottomNav: true },
+          { to: "/opportunities", label: "Opportunities", icon: Briefcase, showInBottomNav: true },
+          { to: "/saved", label: "Saved", icon: Bookmark, showInBottomNav: true },
+          { to: "/tracker", label: "Tracker", icon: ClipboardList, showInBottomNav: true },
         ]
-      : [{ to: "/onboarding", label: "Onboarding", icon: Sparkles }]),
-    { to: "/profile", label: "Profile", icon: User },
-    { to: "/settings", label: "Settings", icon: Settings },
-    ...(account?.role === "admin" ? [{ to: "/admin", label: "Admin", icon: Shield }] : []),
+      : [{ to: "/onboarding", label: "Onboarding", icon: Sparkles, showInBottomNav: true }]),
+    { to: "/profile", label: "Profile", icon: User, showInBottomNav: true },
+    { to: "/settings", label: "Settings", icon: Settings, showInBottomNav: false },
+    ...(account?.role === "admin"
+      ? [{ to: "/admin", label: "Admin", icon: Shield, showInBottomNav: false }]
+      : []),
   ];
+  const bottomNavItems = navItems.filter((item) => item.showInBottomNav !== false).slice(0, 5);
 
   const handleLogout = async () => {
     await logout();
@@ -165,7 +173,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         aria-label="Mobile bottom navigation"
         className="fixed bottom-0 left-0 right-0 z-30 flex border-t border-border bg-surface lg:hidden"
       >
-        {navItems.map((item) => {
+        {bottomNavItems.map((item) => {
           const Icon = item.icon;
           return (
             <NavLink

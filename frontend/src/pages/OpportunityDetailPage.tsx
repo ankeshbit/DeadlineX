@@ -1,9 +1,13 @@
-import { useQuery } from "@tanstack/react-query";
+import { useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertTriangle,
   ArrowLeft,
+  Bookmark,
+  BookmarkCheck,
   CalendarClock,
   CheckCircle2,
+  ClipboardPlus,
   ExternalLink,
   HelpCircle,
   MapPin,
@@ -11,6 +15,8 @@ import {
 } from "lucide-react";
 import { Link, useParams } from "react-router-dom";
 
+import { ApplicationStatusBadge } from "@/components/applications/ApplicationStatusBadge";
+import { APPLICATION_STATUS_OPTIONS } from "@/components/applications/statusMeta";
 import { AppShell } from "@/components/common/AppShell";
 import { ErrorState, FormSectionSkeleton } from "@/components/common/StateViews";
 import { EligibilityBadge } from "@/components/opportunities/EligibilityBadge";
@@ -19,16 +25,31 @@ import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { Progress } from "@/components/ui/progress";
+import { Select } from "@/components/ui/select";
 import { queryKeys } from "@/lib/api";
+import { ApiError } from "@/lib/apiClient";
 import { formatDeadlineDisplay } from "@/lib/dates";
 import { useAuth } from "@/providers/AuthProvider";
+import { useToast } from "@/providers/ToastProvider";
+import type { ApplicationStatus } from "@/types/api";
 
 export function OpportunityDetailPage() {
   const { id = "" } = useParams();
   const { api, account, firebaseUser } = useAuth();
+  const { notify } = useToast();
+  const queryClient = useQueryClient();
   const isAuthenticated = Boolean(account || firebaseUser);
   const userTimezone = account?.profile?.timezone ?? "Asia/Kolkata";
+
+  const [trackFormOpen, setTrackFormOpen] = useState(false);
+  const [trackStatus, setTrackStatus] = useState<ApplicationStatus>("interested");
+  const [trackAppliedAt, setTrackAppliedAt] = useState("");
+  const [trackAppUrl, setTrackAppUrl] = useState("");
+  const [trackNotes, setTrackNotes] = useState("");
+  const [trackError, setTrackError] = useState<string | null>(null);
 
   const detailQuery = useQuery({
     queryKey: queryKeys.opportunityDetail(id),
@@ -40,6 +61,76 @@ export function OpportunityDetailPage() {
     queryKey: queryKeys.opportunityMatch(id),
     queryFn: () => api.getOpportunityMatch(id),
     enabled: Boolean(id) && isAuthenticated && Boolean(detailQuery.data),
+  });
+
+  const saveToggleMutation = useMutation({
+    mutationFn: async (currentlySaved: boolean) => {
+      if (currentlySaved) {
+        await api.unsaveOpportunity(id);
+      } else {
+        await api.saveOpportunity(id);
+      }
+    },
+    onSuccess: async (_, currentlySaved) => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: queryKeys.opportunityDetail(id) }),
+        queryClient.invalidateQueries({ queryKey: ["opportunities"] }),
+        queryClient.invalidateQueries({ queryKey: ["savedOpportunities"] }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.trackerSummary }),
+      ]);
+      notify({
+        title: currentlySaved ? "Removed from saved" : "Opportunity saved",
+        description: currentlySaved
+          ? "Removed from your Saved Opportunities list."
+          : "Added to your Saved Opportunities list.",
+        variant: "success",
+      });
+    },
+    onError: (err) => {
+      notify({
+        title: "Could not update saved status",
+        description: err instanceof Error ? err.message : "Please try again.",
+        variant: "danger",
+      });
+    },
+  });
+
+  const createApplicationMutation = useMutation({
+    mutationFn: () =>
+      api.createApplication({
+        opportunity_id: id,
+        status: trackStatus,
+        applied_at: trackAppliedAt ? new Date(trackAppliedAt).toISOString() : null,
+        application_url: trackAppUrl.trim() || null,
+        notes: trackNotes.trim() || null,
+      }),
+    onSuccess: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: queryKeys.opportunityDetail(id) }),
+        queryClient.invalidateQueries({ queryKey: ["applications"] }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.trackerSummary }),
+      ]);
+      setTrackFormOpen(false);
+      setTrackError(null);
+      notify({
+        title: "Application tracked",
+        description: "Added this opportunity to your Application Tracker.",
+        variant: "success",
+      });
+    },
+    onError: async (err) => {
+      if (err instanceof ApiError && err.status === 409) {
+        await queryClient.invalidateQueries({ queryKey: queryKeys.opportunityDetail(id) });
+        setTrackFormOpen(false);
+        notify({
+          title: "Already tracked",
+          description: "This opportunity is already in your Application Tracker.",
+          variant: "default",
+        });
+        return;
+      }
+      setTrackError(err instanceof Error ? err.message : "Failed to start tracking.");
+    },
   });
 
   if (detailQuery.isLoading) {
@@ -193,6 +284,54 @@ export function OpportunityDetailPage() {
                   <ExternalLink className="h-4 w-4" />
                 </a>
               </Button>
+
+              {isAuthenticated ? (
+                <>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={saveToggleMutation.isPending}
+                    onClick={() => saveToggleMutation.mutate(Boolean(opp.is_saved))}
+                  >
+                    {opp.is_saved ? (
+                      <>
+                        <BookmarkCheck className="h-4 w-4 text-primary" />
+                        Saved
+                      </>
+                    ) : (
+                      <>
+                        <Bookmark className="h-4 w-4" />
+                        Save
+                      </>
+                    )}
+                  </Button>
+
+                  {opp.my_application_id ? (
+                    <div className="flex flex-wrap items-center gap-2">
+                      {opp.my_application_status && (
+                        <ApplicationStatusBadge status={opp.my_application_status} />
+                      )}
+                      <Button asChild variant="outline">
+                        <Link to={`/tracker/${opp.my_application_id}`}>View in Tracker</Link>
+                      </Button>
+                    </div>
+                  ) : (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => setTrackFormOpen((prev) => !prev)}
+                    >
+                      <ClipboardPlus className="h-4 w-4" />
+                      {trackFormOpen ? "Cancel tracking" : "Track Application"}
+                    </Button>
+                  )}
+                </>
+              ) : (
+                <Button asChild variant="outline">
+                  <Link to="/login">Sign in to save or track</Link>
+                </Button>
+              )}
+
               <a
                 href={opp.source_url}
                 target="_blank"
@@ -202,6 +341,88 @@ export function OpportunityDetailPage() {
                 Official source link
               </a>
             </div>
+
+            {isAuthenticated && trackFormOpen && !opp.my_application_id && (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  setTrackError(null);
+                  createApplicationMutation.mutate();
+                }}
+                className="space-y-4 rounded-lg border border-border bg-background p-4"
+              >
+                <div>
+                  <h2 className="text-sm font-semibold">Start Tracking Application</h2>
+                  <p className="text-xs text-muted-foreground">
+                    Create a dedicated tracker entry to record dates, links, notes, and progress.
+                  </p>
+                </div>
+
+                {trackError && <Alert variant="danger">{trackError}</Alert>}
+
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div className="space-y-1.5">
+                    <Label htmlFor="track-status">Initial status</Label>
+                    <Select
+                      id="track-status"
+                      value={trackStatus}
+                      onChange={(e) => setTrackStatus(e.target.value as ApplicationStatus)}
+                    >
+                      {APPLICATION_STATUS_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </Select>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <Label htmlFor="track-applied-at">Applied date &amp; time (optional)</Label>
+                    <Input
+                      id="track-applied-at"
+                      type="datetime-local"
+                      value={trackAppliedAt}
+                      onChange={(e) => setTrackAppliedAt(e.target.value)}
+                    />
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label htmlFor="track-url">Personal application link (optional)</Label>
+                  <Input
+                    id="track-url"
+                    type="url"
+                    placeholder={opp.application_url}
+                    value={trackAppUrl}
+                    onChange={(e) => setTrackAppUrl(e.target.value)}
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label htmlFor="track-notes">Notes (optional)</Label>
+                  <Input
+                    id="track-notes"
+                    placeholder="Application portal login note, resume used, or referral..."
+                    value={trackNotes}
+                    onChange={(e) => setTrackNotes(e.target.value)}
+                  />
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <Button type="submit" size="sm" disabled={createApplicationMutation.isPending}>
+                    {createApplicationMutation.isPending ? "Saving..." : "Start tracking"}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => setTrackFormOpen(false)}
+                  >
+                    Close
+                  </Button>
+                </div>
+              </form>
+            )}
           </CardContent>
         </Card>
 

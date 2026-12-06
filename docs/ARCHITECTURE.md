@@ -68,8 +68,8 @@ Every domain module follows:
 | `catalog` | P1 | `categories` (extensible JSON schema attributes), `skills` typeahead (`GET /v1/skills`), `GET /v1/categories`, `GET /v1/filters/meta` |
 | `opportunities` | P1 / P4 | Public feed (`GET /v1/opportunities` with FTS `tsvector`, `pg_trgm`, filters, keyset pagination), detail (`GET /v1/opportunities/{id}`), lifecycle state machine; P4: user reporting (`POST /v1/opportunities/{id}/report`) |
 | `matching` | P1 | `rules.py` (centralized weights `40/25/15/10/10`, aliases, `MATCHING_ALGORITHM_VERSION`), pure `engine.py` (4 hard statuses, 0–100 breakdown, `missing_info[]`, `reasons[]`), bounded batch `service.py` + `repository.py` (`user_opportunity_matches` sync upsert on profile/skill/opportunity changes), `GET /v1/me/matches`, `POST /v1/me/matches/refresh`, `GET /v1/opportunities/{id}/match`, `GET /v1/me/matches/{id}`, and `GET /v1/opportunities?sort=relevance` LEFT JOIN |
-| `saved` | P1 / P3 | `PUT/DELETE/GET /v1/me/saved`; P3 hook to schedule/cancel default reminders |
-| `applications` | P1 / P3 | Tracker CRUD (`POST/GET/PATCH/DELETE /v1/me/applications`), 9 statuses, `application_status_history`, P3 hook to cancel reminders on terminal statuses |
+| `saved` | P1 / P3 | `POST/DELETE/GET /v1/me/saved-opportunities` (plus `/v1/me/saved` aliases), idempotent bookmarking strictly separate from applications; P3 hook to schedule/cancel default reminders |
+| `applications` | P1 / P3 | Tracker CRUD (`POST/GET/PATCH/DELETE /v1/me/applications`, `GET /v1/me/tracker-summary`), 9 statuses, row-locked transitions, `application_status_history` with `actor_user_id` (`0003_p1_08_tracker`), `409` duplicate prevention; P3 hook to cancel reminders on terminal statuses |
 | `reminders` | P3 | `GET/POST/DELETE /v1/me/reminders`, `GET /v1/me/calendar`, `GET /v1/me/dashboard`, reminder generation/rescheduling/cancellation, `dedupe_key` enforcement |
 | `notifications` | P3 | `GET /v1/me/notifications`, `unread-count`, `read`, `read-all`, preference matrix, delivery tracking, `EmailProvider` abstraction |
 | `admin` | P1–P4 | P1: manual opportunity create/edit/approve/reject; P2: review queue, source CRUD/run/test, extraction failure views; P4: merge duplicates, reports resolution, categories CRUD, audit-log viewer, basic analytics, `audit_logs` writer |
@@ -93,7 +93,7 @@ Every domain module follows:
 
 - **Stack:** React 18+, TypeScript (`strict: true`), Vite, Tailwind CSS, shadcn/ui, React Router (data router), TanStack Query, React Hook Form + Zod, Firebase Client SDK.
 - **State split:**
-  - Server state: TanStack Query (`queryKeys` factory per resource, optimistic updates with rollback on save/tracker mutations).
+  - Server state: TanStack Query (`queryKeys` factory per resource, targeted query invalidation on save/tracker/match mutations).
   - Auth/Theme state: lightweight React Contexts (`AuthProvider` tracking Firebase user + `/v1/auth/sync` state; `ThemeProvider` toggling `class="dark"` on `<html>` + `localStorage`).
 - **API Client (`src/lib/apiClient.ts`):** Injects fresh `getIdToken()`, unwraps `{error}` envelope, handles 401 by forcing one token refresh then signing out cleanly. Types generated from FastAPI OpenAPI (`openapi-typescript`).
 - **Route Guards:** `RequireAuth`, `RequireOnboarded`, `RequireAdmin` (UX guards only; backend enforces authoritatively).

@@ -1052,9 +1052,9 @@ optional override
 created_at, updated_at
 TIMESTAMPTZ
 
-UNIQUE (user_id, opportunity_id); indexes (user_id, status), (opportunity_id). A saved opportunity and its tracker row are separate concepts: save is a bookmark (saved_opportunities), track is an application record. The UI creates both when the user taps "Track"; unsaving does not delete the application.
+UNIQUE (user_id, opportunity_id); indexes (user_id, status), (user_id, updated_at DESC), (user_id, applied_at DESC), (opportunity_id). A saved opportunity and its tracker row are separate concepts (see DEC-012): save is a bookmark (saved_opportunities), track is an application record. Saving never auto-creates an application, and unsaving does not delete the application.
 application_status_history
-id, application_id FK CASCADE, from_status, to_status, note, changed_at. Index (application_id, changed_at).
+id, application_id FK CASCADE, actor_user_id FK SET NULL, from_status, to_status, note, changed_at. Index (application_id, changed_at), (actor_user_id).
 reminders
 Column
 Type
@@ -1239,7 +1239,7 @@ internal_error
 Unhandled (never leaks stack traces)
 • Cursor pagination: ?limit=20&cursor=<opaque>; max limit 50. Response: {"items": [...], "next_cursor": "eyJ..." | null}. Cursors are base64url-encoded keyset values (sort_value, id) and signed (HMAC) to prevent tampering.
 • Rate limits (SlowAPI or Redis-backed limiter, per user/IP): general 120 req/min; search 60/min; submissions 5/day; reports 10/day; auth sync 30/min; admin 300/min.
-• Idempotency: PUT and DELETE are idempotent; POST creating saves/applications returns the existing resource with 200 if it already exists.
+• Idempotency & Conflict Semantics: DELETE and saved-bookmark creation (`POST /v1/me/saved-opportunities/{id}`) are idempotent (returning `200` on repeated save); `POST /v1/me/applications` creates a new tracker record (`201`) and returns `409 conflict` if `(user_id, opportunity_id)` is already tracked (see DEC-012).
 14.2 Endpoint catalogue
 Authentication and user
 Method
@@ -1413,26 +1413,26 @@ Auth
 Request
 Response
 Errors
-PUT
-/v1/me/saved/{opportunity_id}
-Save (idempotent)
+POST
+/v1/me/saved-opportunities/{opportunity_id}
+Save (idempotent; /v1/me/saved/{opportunity_id} alias)
 User
 —
-200 {saved:true}
+200 SavedStatusOut
 404
 DELETE
-/v1/me/saved/{opportunity_id}
-Unsave (idempotent)
+/v1/me/saved-opportunities/{opportunity_id}
+Unsave (idempotent; /v1/me/saved/{opportunity_id} alias)
 User
 —
 204
 —
 GET
-/v1/me/saved
-List with filters (category, deadline_within_days, status)
+/v1/me/saved-opportunities
+List with filters (category[], deadline_within_days, no_deadline, q, sort; /v1/me/saved alias)
 User
 query
-Page[OpportunityCard]
+SavedOpportunityPageOut
 —
 Applications (tracker)
 Method
@@ -1446,29 +1446,29 @@ POST
 /v1/me/applications
 Start tracking
 User
-{opportunity_id, status?='interested', notes?}
-201 / 200 existing ApplicationOut
-404
+ApplicationCreateIn {opportunity_id, status?, applied_at?, notes?, application_url?}
+201 ApplicationDetailOut
+404, 409, 422
 GET
 /v1/me/applications
-List (status[], q, sort)
+List (status[], category[], q, sort, cursor)
 User
 query
-Page[ApplicationOut]
+ApplicationPageOut
 —
 GET
 /v1/me/applications/{id}
-Detail + history
+Detail + chronological history
 User
 —
-ApplicationDetail
+ApplicationDetailOut
 404
 PATCH
 /v1/me/applications/{id}
 Update status/notes/applied_at/url
 User
-ApplicationPatch
-ApplicationOut
+ApplicationUpdateIn
+ApplicationDetailOut
 404, 422
 DELETE
 /v1/me/applications/{id}
@@ -1477,6 +1477,13 @@ User
 —
 204
 404
+GET
+/v1/me/tracker-summary
+Dashboard counts, upcoming deadlines, recent updates
+User
+—
+TrackerSummaryOut
+—
 Reminders and calendar
 Method
 URL

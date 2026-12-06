@@ -44,6 +44,8 @@ class Application(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         ),
         UniqueConstraint("user_id", "opportunity_id", name="uq_applications_user_opp"),
         Index("ix_applications_user_status", "user_id", "status"),
+        Index("ix_applications_user_updated", "user_id", text("updated_at DESC")),
+        Index("ix_applications_user_applied", "user_id", text("applied_at DESC")),
         Index("ix_applications_opportunity_id", "opportunity_id"),
     )
 
@@ -80,12 +82,18 @@ class ApplicationStatusHistory(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
     __tablename__ = "application_status_history"
     __table_args__ = (
         Index("ix_application_status_history_app_changed", "application_id", "changed_at"),
+        Index("ix_application_status_history_actor_user_id", "actor_user_id"),
     )
 
     application_id: Mapped[UUID] = mapped_column(
         PG_UUID(as_uuid=True),
         ForeignKey("applications.id", ondelete="CASCADE"),
         nullable=False,
+    )
+    actor_user_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
     )
     from_status: Mapped[str | None] = mapped_column(Text, nullable=True)
     to_status: Mapped[str] = mapped_column(Text, nullable=False)

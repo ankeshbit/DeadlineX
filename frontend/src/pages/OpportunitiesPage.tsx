@@ -3,6 +3,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertTriangle,
   ArrowRight,
+  Bookmark,
+  BookmarkCheck,
   CalendarClock,
   MapPin,
   RefreshCw,
@@ -149,6 +151,38 @@ export function OpportunitiesPage() {
       prev.includes(status) ? prev.filter((item) => item !== status) : [...prev, status],
     );
   };
+
+  const saveToggleMutation = useMutation({
+    mutationFn: async ({ id, saved }: { id: string; saved: boolean }) => {
+      if (saved) {
+        await api.unsaveOpportunity(id);
+      } else {
+        await api.saveOpportunity(id);
+      }
+    },
+    onSuccess: async (_, vars) => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["opportunities"] }),
+        queryClient.invalidateQueries({ queryKey: ["savedOpportunities"] }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.opportunityDetail(vars.id) }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.trackerSummary }),
+      ]);
+      notify({
+        title: vars.saved ? "Removed from saved" : "Opportunity saved",
+        description: vars.saved
+          ? "Removed from Saved Opportunities."
+          : "Added to Saved Opportunities.",
+        variant: "success",
+      });
+    },
+    onError: (err) => {
+      notify({
+        title: "Could not update saved state",
+        description: err instanceof Error ? err.message : "Please try again.",
+        variant: "danger",
+      });
+    },
+  });
 
   const handleLoadMore = async () => {
     if (!nextCursor || loadingMore) {
@@ -451,12 +485,43 @@ export function OpportunitiesPage() {
                       </div>
                     </div>
 
-                    <Button asChild variant="outline" size="sm" className="shrink-0">
-                      <Link to={`/opportunities/${opp.id}`}>
-                        View details
-                        <ArrowRight className="h-3.5 w-3.5" />
-                      </Link>
-                    </Button>
+                    <div className="flex shrink-0 flex-wrap items-center gap-2">
+                      {isAuthenticated && (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          aria-label={
+                            opp.is_saved ? `Unsave ${opp.title}` : `Save ${opp.title}`
+                          }
+                          disabled={saveToggleMutation.isPending}
+                          onClick={() =>
+                            saveToggleMutation.mutate({
+                              id: opp.id,
+                              saved: Boolean(opp.is_saved),
+                            })
+                          }
+                        >
+                          {opp.is_saved ? (
+                            <>
+                              <BookmarkCheck className="h-3.5 w-3.5 text-primary" />
+                              Saved
+                            </>
+                          ) : (
+                            <>
+                              <Bookmark className="h-3.5 w-3.5" />
+                              Save
+                            </>
+                          )}
+                        </Button>
+                      )}
+                      <Button asChild variant="outline" size="sm" className="shrink-0">
+                        <Link to={`/opportunities/${opp.id}`}>
+                          View details
+                          <ArrowRight className="h-3.5 w-3.5" />
+                        </Link>
+                      </Button>
+                    </div>
                   </CardContent>
                 </Card>
               );

@@ -3,8 +3,18 @@
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+def normalize_psycopg_url(value: str) -> str:
+    """Ensure Postgres DSNs use SQLAlchemy's psycopg 3 dialect."""
+    cleaned = value.strip()
+    if cleaned.startswith("postgres://"):
+        return "postgresql+psycopg://" + cleaned[len("postgres://") :]
+    if cleaned.startswith("postgresql://"):
+        return "postgresql+psycopg://" + cleaned[len("postgresql://") :]
+    return cleaned
 
 
 class Settings(BaseSettings):
@@ -27,6 +37,7 @@ class Settings(BaseSettings):
     database_direct_url: str = (
         "postgresql+psycopg://deadlinex:deadlinex_dev_password@localhost:5432/deadlinex"
     )
+    database_url_unpooled: str | None = None
     db_pool_size: int = Field(default=5, ge=1, le=50)
     db_max_overflow: int = Field(default=5, ge=0, le=50)
     db_pool_recycle: int = Field(default=300, ge=30)
@@ -49,6 +60,24 @@ class Settings(BaseSettings):
     smtp_port: int = 1025
     email_from: str = "noreply@deadlinex.local"
     resend_api_key: str | None = None
+
+    @field_validator("database_url", "database_direct_url", "database_url_unpooled", mode="before")
+    @classmethod
+    def _normalize_db_urls(cls, value: object) -> object:
+        if isinstance(value, str) and value.strip():
+            return normalize_psycopg_url(value)
+        if isinstance(value, str) and value.strip() == "":
+            return None
+        return value
+
+    @model_validator(mode="after")
+    def _derive_direct_url_when_unpooled_or_pooled_only(self) -> "Settings":
+        if "database_direct_url" not in self.model_fields_set:
+            if self.database_url_unpooled:
+                self.database_direct_url = self.database_url_unpooled
+            elif "database_url" in self.model_fields_set and "-pooler." in self.database_url:
+                self.database_direct_url = self.database_url.replace("-pooler.", ".", 1)
+        return self
 
     @field_validator(
         "firebase_auth_emulator_host",

@@ -3,9 +3,8 @@
 from __future__ import annotations
 
 import hashlib
-import math
 import re
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any, Literal, cast
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from uuid import UUID
@@ -23,20 +22,19 @@ from app.core.errors import (
     UnauthorizedError,
 )
 from app.core.pagination import decode_cursor, encode_cursor
-from app.core.time import IST_ZONE, UTC_ZONE, utcnow
+from app.core.time import utcnow
+from app.modules.applications import service as applications_service
 from app.modules.catalog.service import resolve_skills, validate_active_category_ids
 from app.modules.matching import service as matching_service
-from app.modules.matching.engine import pick_summary_reason
 from app.modules.matching.models import UserOpportunityMatch
-from app.modules.matching.rules import ELIGIBILITY_RANK, MATCHING_ALGORITHM_VERSION
-from app.modules.opportunities import repository
+from app.modules.matching.rules import ELIGIBILITY_RANK
+from app.modules.opportunities import presenters, repository
 from app.modules.opportunities.models import Opportunity
 from app.modules.opportunities.schemas import (
     AdminOpportunityDetailOut,
     AdminOpportunityListOut,
     AdminOpportunityOut,
     OpportunityApproveIn,
-    OpportunityCardOut,
     OpportunityCategoryOut,
     OpportunityCreateIn,
     OpportunityDetailOut,
@@ -44,13 +42,13 @@ from app.modules.opportunities.schemas import (
     OpportunityPageOut,
     OpportunityRejectIn,
     OpportunitySkillInput,
-    OpportunitySkillOut,
     OpportunitySortLiteral,
     OpportunityUpdateIn,
     OpportunityVerificationOut,
     VerificationStatusLiteral,
     WorkModeLiteral,
 )
+from app.modules.saved import service as saved_service
 
 _TRACKING_QUERY_PARAMS = frozenset(
     {
@@ -99,136 +97,21 @@ def compute_content_hash(*, title: str, organization_normalized: str, canonical_
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
-def _parse_filter_boundary(
-    raw: str | None, *, end_of_day: bool, field_name: str
-) -> datetime | None:
-    if raw is None or not raw.strip():
-        return None
-    cleaned = raw.strip()
-    if len(cleaned) == 10 and re.fullmatch(r"\d{4}-\d{2}-\d{2}", cleaned):
-        try:
-            parsed_date = date.fromisoformat(cleaned)
-        except ValueError as exc:
-            raise AppError(
-                f"Invalid date for {field_name}",
-                code="validation_error",
-                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                details=[{"field": field_name, "issue": "must be ISO-8601 date or datetime"}],
-            ) from exc
-        t = time(23, 59, 59) if end_of_day else time(0, 0, 0)
-        return datetime.combine(parsed_date, t, tzinfo=IST_ZONE).astimezone(UTC_ZONE)
-
-    try:
-        iso_dt = datetime.fromisoformat(cleaned.replace("Z", "+00:00"))
-    except ValueError as exc:
-        raise AppError(
-            f"Invalid datetime for {field_name}",
-            code="validation_error",
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            details=[{"field": field_name, "issue": "must be ISO-8601 datetime"}],
-        ) from exc
-    if iso_dt.tzinfo is None:
-        iso_dt = iso_dt.replace(tzinfo=UTC_ZONE)
-    return iso_dt.astimezone(UTC_ZONE)
-
-
-def _compute_days_remaining(deadline_at: datetime | None, now: datetime) -> tuple[int | None, bool]:
-    if deadline_at is None:
-        return None, False
-    delta_seconds = (deadline_at - now).total_seconds()
-    if delta_seconds <= 0:
-        return 0, True
-    return max(0, math.ceil(delta_seconds / 86400)), False
-
-
-def _serialize_skills(opp: Opportunity) -> list[OpportunitySkillOut]:
-    sorted_links = sorted(opp.opportunity_skills, key=lambda link: link.skill.name.lower())
-    return [
-        OpportunitySkillOut(
-            id=link.skill.id,
-            name=link.skill.name,
-            slug=link.skill.slug,
-            is_required=link.is_required,
-        )
-        for link in sorted_links
-    ]
-
-
-def _build_match_summary(
-    opp: Opportunity,
-    match: UserOpportunityMatch | None,
-    *,
-    current_profile_version: int | None,
-) -> OpportunityMatchSummaryOut | None:
-    if match is None:
-        return None
-    elig = cast(
-        Literal["eligible", "possibly_eligible", "not_eligible", "unknown"],
-        match.eligibility_status,
-    )
-    is_stale = (
-        (current_profile_version is not None and match.profile_version != current_profile_version)
-        or match.opportunity_version != opp.version
-        or match.algorithm_version != MATCHING_ALGORITHM_VERSION
-    )
-    return OpportunityMatchSummaryOut(
-        status=elig,
-        eligibility_status=elig,
-        score=match.score,
-        match_score=match.score,
-        summary_reason=pick_summary_reason(match.eligibility_status, match.reasons or []),
-        missing_info=list(match.missing_info or []),
-        is_stale=is_stale,
-    )
-
-
-def _to_card_out(
-    opp: Opportunity,
-    *,
-    now: datetime,
-    match: UserOpportunityMatch | None = None,
-    current_profile_version: int | None = None,
-    match_summary_override: OpportunityMatchSummaryOut | None = None,
-) -> OpportunityCardOut:
-    days_remaining, is_expired = _compute_days_remaining(opp.deadline_at, now)
-    if opp.verification_status == "expired":
-        is_expired = True
-    summary_out = (
-        match_summary_override
-        if match_summary_override is not None
-        else _build_match_summary(opp, match, current_profile_version=current_profile_version)
-    )
-    return OpportunityCardOut(
-        id=opp.id,
-        title=opp.title,
-        organization=opp.organization,
-        category=OpportunityCategoryOut.model_validate(opp.category),
-        summary=opp.summary,
-        deadline_at=opp.deadline_at,
-        deadline_has_time=opp.deadline_has_time,
-        days_remaining=days_remaining,
-        is_expired=is_expired,
-        is_rolling=opp.is_rolling,
-        location=opp.location,
-        work_mode=cast(WorkModeLiteral | None, opp.work_mode),
-        eligibility_summary=opp.eligibility_text,
-        verification_status=cast(VerificationStatusLiteral, opp.verification_status),
-        last_verified_at=opp.last_checked_at or opp.published_at,
-        published_at=opp.published_at,
-        skills=_serialize_skills(opp),
-        match=summary_out,
-        is_matched=summary_out is not None,
-        is_saved=False,
-    )
-
-
 def _to_detail_out(
     opp: Opportunity,
     *,
     now: datetime,
     match_summary: OpportunityMatchSummaryOut | None = None,
+    is_saved: bool = False,
+    my_application_id: UUID | None = None,
+    my_application_status: str | None = None,
 ) -> OpportunityDetailOut:
-    card = _to_card_out(opp, now=now, match_summary_override=match_summary)
+    card = presenters.build_opportunity_card_out(
+        opp,
+        now=now,
+        match_summary_override=match_summary,
+        is_saved=is_saved,
+    )
     return OpportunityDetailOut(
         **card.model_dump(),
         description=opp.description,
@@ -242,6 +125,8 @@ def _to_detail_out(
         version=opp.version,
         created_at=opp.created_at,
         updated_at=opp.updated_at,
+        my_application_id=my_application_id,
+        my_application_status=my_application_status,
     )
 
 
@@ -279,7 +164,7 @@ def _to_admin_out(opp: Opportunity) -> AdminOpportunityOut:
         updated_by=opp.updated_by,
         created_at=opp.created_at,
         updated_at=opp.updated_at,
-        skills=_serialize_skills(opp),
+        skills=presenters.serialize_opportunity_skills(opp),
     )
 
 
@@ -413,10 +298,12 @@ def list_public_opportunities(
             code="invalid_token",
         )
 
-    parsed_from = _parse_filter_boundary(
+    parsed_from = presenters.parse_filter_boundary(
         deadline_from, end_of_day=False, field_name="deadline_from"
     )
-    parsed_to = _parse_filter_boundary(deadline_to, end_of_day=True, field_name="deadline_to")
+    parsed_to = presenters.parse_filter_boundary(
+        deadline_to, end_of_day=True, field_name="deadline_to"
+    )
     if deadline_within_days is not None:
         if no_deadline:
             raise AppError(
@@ -475,6 +362,15 @@ def list_public_opportunities(
         else None
     )
     rows, has_more = repository.list_public_opportunities(db, query=feed_query, now=now)
+    saved_ids = (
+        saved_service.get_saved_ids_for_user(
+            db,
+            user_id=current_user_id,
+            opportunity_ids=[opp.id for opp, _ in rows],
+        )
+        if current_user_id is not None and rows
+        else set()
+    )
     next_cursor = (
         _build_next_cursor(
             rows[-1][0],
@@ -487,11 +383,12 @@ def list_public_opportunities(
     )
     return OpportunityPageOut(
         items=[
-            _to_card_out(
+            presenters.build_opportunity_card_out(
                 opp,
                 now=now,
                 match=match_row,
                 current_profile_version=current_profile_version,
+                is_saved=opp.id in saved_ids,
             )
             for opp, match_row in rows
         ],
@@ -510,12 +407,31 @@ def get_public_opportunity_detail(
     if opp is None:
         raise NotFoundError("Opportunity not found")
     match_summary: OpportunityMatchSummaryOut | None = None
+    is_saved = False
+    my_app_id: UUID | None = None
+    my_app_status: str | None = None
     if current_user_id is not None:
         summary_dict = matching_service.get_opportunity_match_summary_data(
             db, user_id=current_user_id, opportunity_id=opportunity_id
         )
         match_summary = OpportunityMatchSummaryOut.model_validate(summary_dict)
-    return _to_detail_out(opp, now=utcnow(), match_summary=match_summary)
+        is_saved = opportunity_id in saved_service.get_saved_ids_for_user(
+            db, user_id=current_user_id, opportunity_ids=[opportunity_id]
+        )
+        app_brief = applications_service.get_application_brief_for_user_opportunity(
+            db, user_id=current_user_id, opportunity_id=opportunity_id
+        )
+        if app_brief is not None:
+            my_app_id = app_brief.id
+            my_app_status = app_brief.status
+    return _to_detail_out(
+        opp,
+        now=utcnow(),
+        match_summary=match_summary,
+        is_saved=is_saved,
+        my_application_id=my_app_id,
+        my_application_status=my_app_status,
+    )
 
 
 def _resolve_skill_assignments(

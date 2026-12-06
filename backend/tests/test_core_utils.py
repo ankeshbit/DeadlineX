@@ -62,6 +62,25 @@ def test_create_db_engine_disables_psycopg_prepared_statements() -> None:
         null_pool_engine.dispose()
 
 
+def test_neon_standard_postgresql_urls_normalize_to_psycopg_and_derive_direct(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.delenv("DATABASE_DIRECT_URL", raising=False)
+    monkeypatch.delenv("DATABASE_URL_UNPOOLED", raising=False)
+    neon_pooled = (
+        "postgresql://user:secret@ep-broad-tooth-bi1xyztb-pooler.c-5.ap-southeast-1.aws.neon.tech/"
+        "neondb?sslmode=require&channel_binding=require"
+    )
+    settings = Settings(_env_file=None, database_url=neon_pooled)
+    assert settings.database_url.startswith("postgresql+psycopg://")
+    assert settings.database_direct_url == (
+        "postgresql+psycopg://user:secret@ep-broad-tooth-bi1xyztb.c-5.ap-southeast-1.aws.neon.tech/"
+        "neondb?sslmode=require&channel_binding=require"
+    )
+    assert settings.sqlalchemy_psycopg_dsn == neon_pooled
+
+
 def test_app_get_db_session_lifecycle_and_lazy_startup(test_settings: Settings) -> None:
     app = create_app(test_settings)
     # App creation must not eagerly open/create an engine.
