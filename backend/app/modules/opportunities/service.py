@@ -111,6 +111,8 @@ def _to_detail_out(
         now=now,
         match_summary_override=match_summary,
         is_saved=is_saved,
+        my_application_id=my_application_id,
+        my_application_status=my_application_status,
     )
     return OpportunityDetailOut(
         **card.model_dump(),
@@ -125,8 +127,6 @@ def _to_detail_out(
         version=opp.version,
         created_at=opp.created_at,
         updated_at=opp.updated_at,
-        my_application_id=my_application_id,
-        my_application_status=my_application_status,
     )
 
 
@@ -371,6 +371,15 @@ def list_public_opportunities(
         if current_user_id is not None and rows
         else set()
     )
+    application_briefs = (
+        applications_service.get_application_briefs_for_user_opportunities(
+            db,
+            user_id=current_user_id,
+            opportunity_ids=[opp.id for opp, _ in rows],
+        )
+        if current_user_id is not None and rows
+        else {}
+    )
     next_cursor = (
         _build_next_cursor(
             rows[-1][0],
@@ -389,6 +398,12 @@ def list_public_opportunities(
                 match=match_row,
                 current_profile_version=current_profile_version,
                 is_saved=opp.id in saved_ids,
+                my_application_id=(
+                    application_briefs[opp.id].id if opp.id in application_briefs else None
+                ),
+                my_application_status=(
+                    application_briefs[opp.id].status if opp.id in application_briefs else None
+                ),
             )
             for opp, match_row in rows
         ],

@@ -40,7 +40,6 @@ from app.modules.opportunities.schemas import (
     VerificationStatusLiteral,
     WorkModeLiteral,
 )
-from app.modules.saved import service as saved_service
 
 _VALID_STATUSES = frozenset(APPLICATION_STATUS_VALUES)
 _AUTO_APPLIED_AT_STATUSES = frozenset({"applied", "shortlisted", "interviewing", "selected"})
@@ -267,6 +266,27 @@ def get_application_brief_for_user_opportunity(
     )
 
 
+def get_application_briefs_for_user_opportunities(
+    db: Session,
+    *,
+    user_id: UUID,
+    opportunity_ids: list[UUID],
+) -> dict[UUID, ApplicationBriefOut]:
+    """Batch-fetch owned ApplicationBriefOut summaries keyed by opportunity_id."""
+    raw_map = repository.get_owned_applications_map_for_opportunities(
+        db,
+        user_id=user_id,
+        opportunity_ids=opportunity_ids,
+    )
+    return {
+        opp_id: ApplicationBriefOut(
+            id=app_id,
+            status=cast(ApplicationStatusLiteral, status_val),
+        )
+        for opp_id, (app_id, status_val) in raw_map.items()
+    }
+
+
 def _validate_and_decode_app_cursor(
     cursor: str | None,
     *,
@@ -400,6 +420,8 @@ def list_applications(
 
 def get_tracker_summary(db: Session, *, user_id: UUID) -> TrackerSummaryOut:
     """Return compact dashboard summary of saved count and tracked applications."""
+    from app.modules.saved import service as saved_service
+
     now = utcnow()
     saved_count = saved_service.count_saved_opportunities_for_user(db, user_id=user_id)
     counts = repository.get_status_counts(db, user_id=user_id)

@@ -6,12 +6,15 @@ import {
   Bookmark,
   BookmarkCheck,
   CalendarClock,
+  ClipboardPlus,
   MapPin,
   RefreshCw,
   Search,
   Sparkles,
 } from "lucide-react";
 import { Link } from "react-router-dom";
+
+import { ApplicationStatusBadge } from "@/components/applications/ApplicationStatusBadge";
 
 import { AppShell } from "@/components/common/AppShell";
 import { EmptyState, ErrorState, FormSectionSkeleton } from "@/components/common/StateViews";
@@ -178,6 +181,48 @@ export function OpportunitiesPage() {
     onError: (err) => {
       notify({
         title: "Could not update saved state",
+        description: err instanceof Error ? err.message : "Please try again.",
+        variant: "danger",
+      });
+    },
+  });
+
+  const quickTrackMutation = useMutation({
+    mutationFn: (opportunityId: string) =>
+      api.createApplication({ opportunity_id: opportunityId, status: "interested" }),
+    onSuccess: async (created) => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["opportunities"] }),
+        queryClient.invalidateQueries({ queryKey: ["savedOpportunities"] }),
+        queryClient.invalidateQueries({ queryKey: ["applications"] }),
+        queryClient.invalidateQueries({
+          queryKey: queryKeys.opportunityDetail(created.opportunity_id),
+        }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.trackerSummary }),
+      ]);
+      notify({
+        title: "Application tracked",
+        description: "Added to your Application Tracker.",
+        variant: "success",
+      });
+    },
+    onError: async (err, opportunityId) => {
+      if (err instanceof ApiError && err.status === 409) {
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: ["opportunities"] }),
+          queryClient.invalidateQueries({ queryKey: ["savedOpportunities"] }),
+          queryClient.invalidateQueries({
+            queryKey: queryKeys.opportunityDetail(opportunityId),
+          }),
+        ]);
+        notify({
+          title: "Already tracked",
+          description: "This opportunity is already in your Application Tracker.",
+        });
+        return;
+      }
+      notify({
+        title: "Could not track application",
         description: err instanceof Error ? err.message : "Please try again.",
         variant: "danger",
       });
@@ -429,6 +474,9 @@ export function OpportunitiesPage() {
                             {opp.work_mode}
                           </Badge>
                         )}
+                        {opp.my_application_id && opp.my_application_status && (
+                          <ApplicationStatusBadge status={opp.my_application_status} />
+                        )}
                       </div>
 
                       <div>
@@ -487,33 +535,52 @@ export function OpportunitiesPage() {
 
                     <div className="flex shrink-0 flex-wrap items-center gap-2">
                       {isAuthenticated && (
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          aria-label={
-                            opp.is_saved ? `Unsave ${opp.title}` : `Save ${opp.title}`
-                          }
-                          disabled={saveToggleMutation.isPending}
-                          onClick={() =>
-                            saveToggleMutation.mutate({
-                              id: opp.id,
-                              saved: Boolean(opp.is_saved),
-                            })
-                          }
-                        >
-                          {opp.is_saved ? (
-                            <>
-                              <BookmarkCheck className="h-3.5 w-3.5 text-primary" />
-                              Saved
-                            </>
+                        <>
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            aria-label={
+                              opp.is_saved ? `Unsave ${opp.title}` : `Save ${opp.title}`
+                            }
+                            disabled={saveToggleMutation.isPending}
+                            onClick={() =>
+                              saveToggleMutation.mutate({
+                                id: opp.id,
+                                saved: Boolean(opp.is_saved),
+                              })
+                            }
+                          >
+                            {opp.is_saved ? (
+                              <>
+                                <BookmarkCheck className="h-3.5 w-3.5 text-primary" />
+                                Saved
+                              </>
+                            ) : (
+                              <>
+                                <Bookmark className="h-3.5 w-3.5" />
+                                Save
+                              </>
+                            )}
+                          </Button>
+                          {opp.my_application_id ? (
+                            <Button asChild variant="outline" size="sm">
+                              <Link to={`/tracker/${opp.my_application_id}`}>View in Tracker</Link>
+                            </Button>
                           ) : (
-                            <>
-                              <Bookmark className="h-3.5 w-3.5" />
-                              Save
-                            </>
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              aria-label={`Track ${opp.title}`}
+                              disabled={quickTrackMutation.isPending}
+                              onClick={() => quickTrackMutation.mutate(opp.id)}
+                            >
+                              <ClipboardPlus className="h-3.5 w-3.5" />
+                              Track
+                            </Button>
                           )}
-                        </Button>
+                        </>
                       )}
                       <Button asChild variant="outline" size="sm" className="shrink-0">
                         <Link to={`/opportunities/${opp.id}`}>

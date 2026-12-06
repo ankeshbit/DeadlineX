@@ -5,10 +5,13 @@ import {
   BookmarkCheck,
   BookmarkMinus,
   CalendarClock,
+  ClipboardPlus,
   MapPin,
   Search,
 } from "lucide-react";
 import { Link } from "react-router-dom";
+
+import { ApplicationStatusBadge } from "@/components/applications/ApplicationStatusBadge";
 
 import { AppShell } from "@/components/common/AppShell";
 import { EmptyState, ErrorState, FormSectionSkeleton } from "@/components/common/StateViews";
@@ -20,6 +23,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { queryKeys } from "@/lib/api";
+import { ApiError } from "@/lib/apiClient";
 import { formatDeadlineDisplay } from "@/lib/dates";
 import { useAuth } from "@/providers/AuthProvider";
 import { useToast } from "@/providers/ToastProvider";
@@ -87,6 +91,48 @@ export function SavedOpportunitiesPage() {
     onError: (err) => {
       notify({
         title: "Unable to unsave opportunity",
+        description: err instanceof Error ? err.message : "Please try again.",
+        variant: "danger",
+      });
+    },
+  });
+
+  const quickTrackMutation = useMutation({
+    mutationFn: (opportunityId: string) =>
+      api.createApplication({ opportunity_id: opportunityId, status: "interested" }),
+    onSuccess: async (created) => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["savedOpportunities"] }),
+        queryClient.invalidateQueries({ queryKey: ["opportunities"] }),
+        queryClient.invalidateQueries({ queryKey: ["applications"] }),
+        queryClient.invalidateQueries({
+          queryKey: queryKeys.opportunityDetail(created.opportunity_id),
+        }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.trackerSummary }),
+      ]);
+      notify({
+        title: "Application tracked",
+        description: "Added to your Application Tracker.",
+        variant: "success",
+      });
+    },
+    onError: async (err, opportunityId) => {
+      if (err instanceof ApiError && err.status === 409) {
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: ["savedOpportunities"] }),
+          queryClient.invalidateQueries({ queryKey: ["opportunities"] }),
+          queryClient.invalidateQueries({
+            queryKey: queryKeys.opportunityDetail(opportunityId),
+          }),
+        ]);
+        notify({
+          title: "Already tracked",
+          description: "This opportunity is already in your Application Tracker.",
+        });
+        return;
+      }
+      notify({
+        title: "Could not track application",
         description: err instanceof Error ? err.message : "Please try again.",
         variant: "danger",
       });
@@ -271,6 +317,9 @@ export function SavedOpportunitiesPage() {
                           <BookmarkCheck className="h-3 w-3" />
                           Saved
                         </Badge>
+                        {opp.my_application_id && opp.my_application_status && (
+                          <ApplicationStatusBadge status={opp.my_application_status} />
+                        )}
                       </div>
 
                       <div>
@@ -328,6 +377,23 @@ export function SavedOpportunitiesPage() {
                         <BookmarkMinus className="h-3.5 w-3.5" />
                         Unsave
                       </Button>
+                      {opp.my_application_id ? (
+                        <Button asChild variant="outline" size="sm">
+                          <Link to={`/tracker/${opp.my_application_id}`}>View in Tracker</Link>
+                        </Button>
+                      ) : (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          aria-label={`Track ${opp.title}`}
+                          disabled={quickTrackMutation.isPending}
+                          onClick={() => quickTrackMutation.mutate(opp.id)}
+                        >
+                          <ClipboardPlus className="h-3.5 w-3.5" />
+                          Track
+                        </Button>
+                      )}
                       <Button asChild size="sm">
                         <Link to={`/opportunities/${opp.id}`}>
                           View details

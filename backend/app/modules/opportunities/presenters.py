@@ -6,6 +6,7 @@ import math
 import re
 from datetime import date, datetime, time
 from typing import Literal, cast
+from uuid import UUID
 
 from fastapi import status
 
@@ -118,6 +119,8 @@ def build_opportunity_card_out(
     current_profile_version: int | None = None,
     match_summary_override: OpportunityMatchSummaryOut | None = None,
     is_saved: bool = False,
+    my_application_id: UUID | None = None,
+    my_application_status: str | None = None,
 ) -> OpportunityCardOut:
     """Serialize an Opportunity ORM row into an OpportunityCardOut response."""
     days_remaining, is_expired = compute_days_remaining(opp.deadline_at, now)
@@ -149,4 +152,6 @@ def build_opportunity_card_out(
         match=summary_out,
         is_matched=summary_out is not None,
         is_saved=is_saved,
+        my_application_id=my_application_id,
+        my_application_status=my_application_status,
     )

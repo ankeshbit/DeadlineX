@@ -157,6 +157,8 @@ class OpportunityCardOut(BaseModel):
     match: OpportunityMatchSummaryOut | None = None
     is_matched: bool = False
     is_saved: bool = False
+    my_application_id: UUID | None = None
+    my_application_status: str | None = None
 
 
 class OpportunityPageOut(BaseModel):
@@ -180,8 +182,6 @@ class OpportunityDetailOut(OpportunityCardOut):
     version: int
     created_at: datetime
     updated_at: datetime
-    my_application_id: UUID | None = None
-    my_application_status: str | None = None
 
 
 class AdminOpportunityOut(BaseModel):

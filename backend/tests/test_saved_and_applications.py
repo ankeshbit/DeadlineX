@@ -307,7 +307,11 @@ def test_saved_opportunities_idempotency_visibility_filters_and_isolation(
     still_a = client.get(f"/v1/opportunities/{opp_hack}", headers=headers_a).json()
     assert still_a["is_saved"] is True
 
-    # Student A deletes own bookmark cleanly
+    # Student A deletes own bookmark cleanly, and repeating delete stays 204 idempotent
+    assert (
+        client.delete(f"/v1/me/saved-opportunities/{opp_hack}", headers=headers_a).status_code
+        == 204
+    )
     assert (
         client.delete(f"/v1/me/saved-opportunities/{opp_hack}", headers=headers_a).status_code
         == 204
@@ -426,6 +430,16 @@ def test_application_tracker_crud_history_filters_security_and_dashboard(
     opp1_detail = client.get(f"/v1/opportunities/{opp1}", headers=headers_a).json()
     assert opp1_detail["my_application_id"] == app1_id
     assert opp1_detail["my_application_status"] == "interested"
+
+    # Feed cards surface my_application_id & status strictly for the owning student
+    feed_a = client.get("/v1/opportunities", headers=headers_a).json()
+    feed_item_a = next(item for item in feed_a["items"] if item["id"] == str(opp1))
+    assert feed_item_a["my_application_id"] == app1_id
+    assert feed_item_a["my_application_status"] == "interested"
+    feed_b = client.get("/v1/opportunities", headers=headers_b).json()
+    feed_item_b = next(item for item in feed_b["items"] if item["id"] == str(opp1))
+    assert feed_item_b["my_application_id"] is None
+    assert feed_item_b["my_application_status"] is None
 
     # Duplicate creation rejected -> 409 conflict
     dup = client.post(

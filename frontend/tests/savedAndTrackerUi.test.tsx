@@ -380,6 +380,58 @@ describe("Saved Opportunities & Application Tracker UI", () => {
     expect(await screen.findByText(/No saved opportunities/i)).toBeInTheDocument();
   });
 
+  it("supports Save and Track quick actions directly on opportunity feed cards", async () => {
+    let saved = false;
+    let tracked = false;
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = (init?.method ?? "GET").toUpperCase();
+
+      if (url.endsWith("/v1/auth/sync")) {
+        return jsonResp({
+          id: ME_STUDENT.id,
+          email: ME_STUDENT.email,
+          email_verified: true,
+          role: "student",
+          onboarding_completed: true,
+        });
+      }
+      if (url.endsWith("/v1/me")) return jsonResp(ME_STUDENT);
+      if (url.endsWith("/v1/categories")) return jsonResp({ items: [CAT_HACKATHONS] });
+      if (url.endsWith(`/v1/me/saved-opportunities/${OPP_ID}`) && method === "POST") {
+        saved = true;
+        return jsonResp({ opportunity_id: OPP_ID, saved: true, saved_at: "2026-12-06T08:00:00Z" });
+      }
+      if (url.endsWith("/v1/me/applications") && method === "POST") {
+        tracked = true;
+        return jsonResp(makeApplicationDetail("interested"), 201);
+      }
+      if (url.includes("/v1/opportunities")) {
+        return jsonResp({
+          items: [
+            {
+              ...makeOppCard(saved),
+              my_application_id: tracked ? APP_ID : null,
+              my_application_status: tracked ? "interested" : null,
+            },
+          ],
+          next_cursor: null,
+        });
+      }
+      return jsonResp({ error: { code: "not_found", message: url } }, 404);
+    });
+
+    renderWithRouter(["/opportunities"], fetchMock, true);
+    expect(await screen.findByText("National AI Hackathon 2027")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /Save National AI Hackathon 2027/i }));
+    await waitFor(() => expect(saved).toBe(true));
+
+    fireEvent.click(screen.getByRole("button", { name: /Track National AI Hackathon 2027/i }));
+    expect(await screen.findByRole("link", { name: /View in Tracker/i })).toBeInTheDocument();
+  });
+
   it("supports Tracker quick status changes, Application Detail edits/history, delete, and Dashboard summary", async () => {
     let app = makeApplicationDetail("preparing");
     let deleted = false;

@@ -329,6 +329,8 @@ export interface OpportunityCardOut {
   match: OpportunityMatchSummaryOut | null;
   is_matched?: boolean;
   is_saved: boolean;
+  my_application_id?: string | null;
+  my_application_status?: ApplicationStatus | null;
 }
 
 export interface OpportunityPageOut {
@@ -348,8 +350,6 @@ export interface OpportunityDetailOut extends OpportunityCardOut {
   version: number;
   created_at: string;
   updated_at: string;
-  my_application_id?: string | null;
-  my_application_status?: ApplicationStatus | null;
 }
 
 export interface AdminOpportunityOut {

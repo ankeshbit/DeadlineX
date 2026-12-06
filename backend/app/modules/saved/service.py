@@ -13,6 +13,7 @@ from app.core.config import Settings
 from app.core.errors import AppError, BadRequestError, NotFoundError
 from app.core.pagination import decode_cursor, encode_cursor
 from app.core.time import utcnow
+from app.modules.applications import service as applications_service
 from app.modules.matching import service as matching_service
 from app.modules.opportunities import presenters as opp_presenters
 from app.modules.saved import repository
@@ -199,6 +200,15 @@ def list_saved_opportunities(
 
     current_profile_version = matching_service.get_user_profile_version(db, user_id=user_id)
     rows, has_more = repository.list_saved_opportunities(db, query=feed_query)
+    application_briefs = (
+        applications_service.get_application_briefs_for_user_opportunities(
+            db,
+            user_id=user_id,
+            opportunity_ids=[opp_row.id for _, opp_row, _ in rows],
+        )
+        if rows
+        else {}
+    )
     next_cursor = (
         _build_saved_cursor(
             rows[-1][0],
@@ -220,6 +230,14 @@ def list_saved_opportunities(
                 match=match_row,
                 current_profile_version=current_profile_version,
                 is_saved=True,
+                my_application_id=(
+                    application_briefs[opp_row.id].id if opp_row.id in application_briefs else None
+                ),
+                my_application_status=(
+                    application_briefs[opp_row.id].status
+                    if opp_row.id in application_briefs
+                    else None
+                ),
             ),
         )
         for saved_row, opp_row, match_row in rows

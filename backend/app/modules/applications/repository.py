@@ -189,6 +189,23 @@ def get_owned_application_by_opportunity(
     )
 
 
+def get_owned_applications_map_for_opportunities(
+    db: Session,
+    *,
+    user_id: UUID,
+    opportunity_ids: list[UUID],
+) -> dict[UUID, tuple[UUID, str]]:
+    """Batch-fetch owned application (id, status) pairs keyed by opportunity_id."""
+    if not opportunity_ids:
+        return {}
+    stmt = select(Application.opportunity_id, Application.id, Application.status).where(
+        Application.user_id == user_id,
+        Application.opportunity_id.in_(opportunity_ids),
+    )
+    rows = db.execute(stmt).all()
+    return {opp_id: (app_id, status_val) for opp_id, app_id, status_val in rows}
+
+
 def get_chronological_history(
     db: Session,
     *,
