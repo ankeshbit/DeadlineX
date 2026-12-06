@@ -1,27 +1,45 @@
 import { useQuery } from "@tanstack/react-query";
-import { ArrowLeft, CalendarClock, ExternalLink, MapPin } from "lucide-react";
+import {
+  AlertTriangle,
+  ArrowLeft,
+  CalendarClock,
+  CheckCircle2,
+  ExternalLink,
+  HelpCircle,
+  MapPin,
+  XCircle,
+} from "lucide-react";
 import { Link, useParams } from "react-router-dom";
 
 import { AppShell } from "@/components/common/AppShell";
 import { ErrorState, FormSectionSkeleton } from "@/components/common/StateViews";
+import { EligibilityBadge } from "@/components/opportunities/EligibilityBadge";
 import { VerificationBadge } from "@/components/opportunities/VerificationBadge";
 import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Progress } from "@/components/ui/progress";
 import { queryKeys } from "@/lib/api";
 import { formatDeadlineDisplay } from "@/lib/dates";
 import { useAuth } from "@/providers/AuthProvider";
 
 export function OpportunityDetailPage() {
   const { id = "" } = useParams();
-  const { api, account } = useAuth();
+  const { api, account, firebaseUser } = useAuth();
+  const isAuthenticated = Boolean(account || firebaseUser);
   const userTimezone = account?.profile?.timezone ?? "Asia/Kolkata";
 
   const detailQuery = useQuery({
     queryKey: queryKeys.opportunityDetail(id),
     queryFn: () => api.getOpportunityDetail(id),
     enabled: Boolean(id),
+  });
+
+  const matchQuery = useQuery({
+    queryKey: queryKeys.opportunityMatch(id),
+    queryFn: () => api.getOpportunityMatch(id),
+    enabled: Boolean(id) && isAuthenticated && Boolean(detailQuery.data),
   });
 
   if (detailQuery.isLoading) {
@@ -57,6 +75,9 @@ export function OpportunityDetailPage() {
   }
 
   const opp = detailQuery.data;
+  const matchData = matchQuery.data;
+  const hasProfileMissingInfo =
+    matchData?.missing_info.some((item) => item.source === "profile") ?? false;
 
   return (
     <AppShell>
@@ -79,6 +100,7 @@ export function OpportunityDetailPage() {
             <div className="flex flex-wrap items-center gap-2">
               <Badge variant="default">{opp.category.name}</Badge>
               <VerificationBadge status={opp.verification_status} />
+              {matchData && <EligibilityBadge status={matchData.eligibility_status} />}
               {opp.work_mode && (
                 <Badge variant="neutral" className="capitalize">
                   {opp.work_mode}
@@ -101,12 +123,14 @@ export function OpportunityDetailPage() {
                 </p>
               </div>
               <div className="space-y-1">
-                <p className="text-xs font-medium uppercase text-muted-foreground">Location &amp; Mode</p>
+                <p className="text-xs font-medium uppercase text-muted-foreground">
+                  Location &amp; Mode
+                </p>
                 <p className="flex items-center gap-1.5">
                   <MapPin className="h-4 w-4 text-muted-foreground" />
                   <span>{opp.location ?? "Not specified"}</span>
                   {opp.work_mode && (
-                    <span className="text-muted-foreground capitalize">({opp.work_mode})</span>
+                    <span className="capitalize text-muted-foreground">({opp.work_mode})</span>
                   )}
                 </p>
               </div>
@@ -120,7 +144,9 @@ export function OpportunityDetailPage() {
               )}
               {opp.last_verified_at && (
                 <div className="space-y-1">
-                  <p className="text-xs font-medium uppercase text-muted-foreground">Last verified</p>
+                  <p className="text-xs font-medium uppercase text-muted-foreground">
+                    Last verified
+                  </p>
                   <p>{formatDeadlineDisplay(opp.last_verified_at, true, userTimezone)}</p>
                 </div>
               )}
@@ -128,7 +154,7 @@ export function OpportunityDetailPage() {
 
             {opp.eligibility_summary && (
               <div className="space-y-1.5">
-                <h2 className="text-sm font-semibold">Eligibility</h2>
+                <h2 className="text-sm font-semibold">Official Eligibility Summary</h2>
                 <p className="text-sm text-muted-foreground">{opp.eligibility_summary}</p>
               </div>
             )}
@@ -178,6 +204,194 @@ export function OpportunityDetailPage() {
             </div>
           </CardContent>
         </Card>
+
+        {isAuthenticated ? (
+          matchQuery.isLoading ? (
+            <FormSectionSkeleton />
+          ) : matchQuery.isError ? (
+            <ErrorState
+              title="Could not load personalized match breakdown"
+              message={
+                matchQuery.error instanceof Error
+                  ? matchQuery.error.message
+                  : "Unable to calculate match explanation right now."
+              }
+              onRetry={() => void matchQuery.refetch()}
+            />
+          ) : matchData ? (
+            <Card>
+              <CardHeader className="space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <CardTitle>Your Eligibility &amp; Match Explanation</CardTitle>
+                    <CardDescription>
+                      Rule-based check (Algorithm v{matchData.algorithm_version})
+                    </CardDescription>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <EligibilityBadge status={matchData.eligibility_status} />
+                    <Badge
+                      variant={
+                        matchData.eligibility_status === "not_eligible" ? "neutral" : "default"
+                      }
+                    >
+                      {matchData.eligibility_status === "not_eligible"
+                        ? `Preference alignment: ${matchData.match_score}%`
+                        : `${matchData.match_score}% match score`}
+                    </Badge>
+                  </div>
+                </div>
+                <Progress value={matchData.match_score} />
+              </CardHeader>
+
+              <CardContent className="space-y-6">
+                {matchData.eligibility_status === "not_eligible" && (
+                  <Alert variant="danger">
+                    You do not meet a hard eligibility requirement listed for this opportunity. Skill
+                    or preference relevance ({matchData.match_score}%) does not override hard
+                    eligibility rules.
+                  </Alert>
+                )}
+
+                {matchData.missing_info.length > 0 && (
+                  <Alert variant="warning" className="space-y-2">
+                    <div className="flex items-center gap-2 font-medium">
+                      <AlertTriangle className="h-4 w-4 shrink-0" />
+                      <span>Missing or incomplete information</span>
+                    </div>
+                    <ul className="list-disc space-y-1 pl-5 text-xs">
+                      {matchData.missing_info.map((item) => (
+                        <li key={`${item.source}-${item.field}`}>{item.message}</li>
+                      ))}
+                    </ul>
+                    {hasProfileMissingInfo && (
+                      <div>
+                        <Button asChild variant="outline" size="sm">
+                          <Link to="/profile">Complete your profile</Link>
+                        </Button>
+                      </div>
+                    )}
+                  </Alert>
+                )}
+
+                <div className="space-y-2">
+                  <h3 className="text-sm font-semibold">Requirement &amp; Eligibility Checks</h3>
+                  <ul className="space-y-2">
+                    {matchData.reasons.map((reason, idx) => (
+                      <li
+                        key={`${reason.criterion}-${idx}`}
+                        className="flex items-start gap-2.5 rounded-md border border-border bg-background p-3 text-sm"
+                      >
+                        {reason.result === "pass" ? (
+                          <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-success" />
+                        ) : reason.result === "fail" ? (
+                          <XCircle className="mt-0.5 h-4 w-4 shrink-0 text-danger" />
+                        ) : (
+                          <HelpCircle className="mt-0.5 h-4 w-4 shrink-0 text-warning" />
+                        )}
+                        <div>
+                          <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                            {reason.criterion.replace(/_/g, " ")}
+                          </p>
+                          <p className="text-foreground">{reason.text}</p>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+
+                {(matchData.score_breakdown.matched_skills.length > 0 ||
+                  matchData.score_breakdown.missing_required_skills.length > 0 ||
+                  matchData.score_breakdown.missing_optional_skills.length > 0) && (
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <div className="space-y-2">
+                      <h3 className="text-sm font-semibold">Matched Skills</h3>
+                      {matchData.score_breakdown.matched_skills.length > 0 ? (
+                        <div className="flex flex-wrap gap-1.5">
+                          {matchData.score_breakdown.matched_skills.map((skill) => (
+                            <Badge key={skill} variant="success">
+                              {skill}
+                            </Badge>
+                          ))}
+                        </div>
+                      ) : (
+                        <p className="text-xs text-muted-foreground">No matched skills yet.</p>
+                      )}
+                    </div>
+                    <div className="space-y-2">
+                      <h3 className="text-sm font-semibold">Missing Skills</h3>
+                      {matchData.score_breakdown.missing_required_skills.length === 0 &&
+                      matchData.score_breakdown.missing_optional_skills.length === 0 ? (
+                        <p className="text-xs text-muted-foreground">
+                          No missing required or optional skills.
+                        </p>
+                      ) : (
+                        <div className="flex flex-wrap gap-1.5">
+                          {matchData.score_breakdown.missing_required_skills.map((skill) => (
+                            <Badge key={`req-${skill}`} variant="danger">
+                              {skill} (Required)
+                            </Badge>
+                          ))}
+                          {matchData.score_breakdown.missing_optional_skills.map((skill) => (
+                            <Badge key={`opt-${skill}`} variant="neutral">
+                              {skill} (Optional)
+                            </Badge>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                <div className="space-y-3">
+                  <h3 className="text-sm font-semibold">Score Breakdown (0–100)</h3>
+                  <div className="space-y-3">
+                    {matchData.score_breakdown.components.map((comp) => {
+                      const pct =
+                        comp.max_score > 0 ? Math.round((comp.score / comp.max_score) * 100) : 0;
+                      return (
+                        <div key={comp.key} className="space-y-1 text-sm">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-medium text-foreground">{comp.label}</span>
+                            <span className="text-xs font-semibold text-muted-foreground">
+                              {comp.score} / {comp.max_score}
+                            </span>
+                          </div>
+                          <Progress value={pct} />
+                          <p className="text-xs text-muted-foreground">{comp.explanation}</p>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <p className="border-t border-border pt-3 text-xs text-muted-foreground">
+                  Based on the criteria we could verify. Always confirm final eligibility on the
+                  official opportunity page.
+                </p>
+              </CardContent>
+            </Card>
+          ) : null
+        ) : (
+          <Card>
+            <CardContent className="flex flex-wrap items-center justify-between gap-3 pt-6">
+              <div>
+                <h2 className="text-base font-semibold">Check your eligibility</h2>
+                <p className="text-sm text-muted-foreground">
+                  Sign in to see a transparent eligibility check and personalized match score.
+                </p>
+              </div>
+              <div className="flex gap-2">
+                <Button asChild variant="outline" size="sm">
+                  <Link to="/login">Sign in</Link>
+                </Button>
+                <Button asChild size="sm">
+                  <Link to="/signup">Create free account</Link>
+                </Button>
+              </div>
+            </CardContent>
+          </Card>
+        )}
       </div>
     </AppShell>
   );

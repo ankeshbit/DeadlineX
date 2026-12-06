@@ -7,13 +7,15 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import Select, and_, delete, exists, func, or_, select
+from sqlalchemy import Select, and_, case, delete, exists, func, or_, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session, selectinload
 from sqlalchemy.sql.elements import ColumnElement
 
 from app.core.time import utcnow
 from app.modules.catalog.models import Category, Skill
+from app.modules.matching.models import UserOpportunityMatch
+from app.modules.matching.rules import ELIGIBILITY_RANK
 from app.modules.opportunities.models import (
     Opportunity,
     OpportunityReport,
@@ -35,7 +37,11 @@ class OpportunityFeedQuery:
     location: str | None
     work_modes: list[str]
     skill_filters: list[str]
+    eligibility_statuses: list[str]
+    min_score: int | None
+    user_id: UUID | None
     sort: str
+    effective_sort: str
     limit: int
     cursor_data: dict[str, Any] | None
 
@@ -82,11 +88,11 @@ def _public_detail_visibility_filter() -> ColumnElement[bool]:
 
 
 def _apply_feed_filters(
-    stmt: Select[tuple[Opportunity]],
+    stmt: Select[Any],
     *,
     query: OpportunityFeedQuery,
     now: datetime,
-) -> Select[tuple[Opportunity]]:
+) -> Select[Any]:
     conditions: list[ColumnElement[bool]] = [_public_feed_visibility_filter(now)]
 
     if query.q:
@@ -173,7 +179,50 @@ def _apply_feed_filters(
             )
         )
 
+    if query.user_id is not None:
+        if query.eligibility_statuses:
+            conditions.append(
+                UserOpportunityMatch.eligibility_status.in_(query.eligibility_statuses)
+            )
+        if query.min_score is not None:
+            conditions.append(UserOpportunityMatch.score >= query.min_score)
+
     return stmt.where(*conditions)
+
+
+def _match_tier_expr() -> ColumnElement[int]:
+    return case(
+        (UserOpportunityMatch.eligibility_status == "eligible", ELIGIBILITY_RANK["eligible"]),
+        (
+            UserOpportunityMatch.eligibility_status == "possibly_eligible",
+            ELIGIBILITY_RANK["possibly_eligible"],
+        ),
+        (UserOpportunityMatch.eligibility_status == "unknown", ELIGIBILITY_RANK["unknown"]),
+        (
+            UserOpportunityMatch.eligibility_status == "not_eligible",
+            ELIGIBILITY_RANK["not_eligible"],
+        ),
+        else_=4,
+    )
+
+
+def _relevance_deadline_tiebreak_filter(cursor_data: dict[str, Any]) -> ColumnElement[bool]:
+    cursor_is_null = bool(cursor_data["is_null"])
+    cursor_id = UUID(str(cursor_data["id"]))
+    cursor_published = datetime.fromisoformat(str(cursor_data["published_at"]))
+    same_deadline_after = or_(
+        Opportunity.published_at < cursor_published,
+        and_(Opportunity.published_at == cursor_published, Opportunity.id < cursor_id),
+    )
+    if cursor_is_null:
+        return and_(Opportunity.deadline_at.is_(None), same_deadline_after)
+
+    cursor_deadline = datetime.fromisoformat(str(cursor_data["deadline_at"]))
+    return or_(
+        Opportunity.deadline_at.is_(None),
+        Opportunity.deadline_at > cursor_deadline,
+        and_(Opportunity.deadline_at == cursor_deadline, same_deadline_after),
+    )
 
 
 def list_public_opportunities(
@@ -181,17 +230,59 @@ def list_public_opportunities(
     *,
     query: OpportunityFeedQuery,
     now: datetime,
-) -> tuple[list[Opportunity], bool]:
-    """Fetch one keyset-paginated slice of public opportunities."""
-    stmt = select(Opportunity).options(
-        selectinload(Opportunity.category),
-        selectinload(Opportunity.opportunity_skills).selectinload(OpportunitySkill.skill),
-    )
+) -> tuple[list[tuple[Opportunity, UserOpportunityMatch | None]], bool]:
+    """Fetch one keyset-paginated slice of public opportunities with optional user matches."""
+    if query.user_id is not None:
+        stmt: Select[Any] = (
+            select(Opportunity, UserOpportunityMatch)
+            .outerjoin(
+                UserOpportunityMatch,
+                and_(
+                    UserOpportunityMatch.opportunity_id == Opportunity.id,
+                    UserOpportunityMatch.user_id == query.user_id,
+                ),
+            )
+            .options(
+                selectinload(Opportunity.category),
+                selectinload(Opportunity.opportunity_skills).selectinload(OpportunitySkill.skill),
+            )
+        )
+    else:
+        stmt = select(Opportunity).options(
+            selectinload(Opportunity.category),
+            selectinload(Opportunity.opportunity_skills).selectinload(OpportunitySkill.skill),
+        )
+
     stmt = _apply_feed_filters(stmt, query=query, now=now)
 
-    effective_sort = "newest" if query.sort == "relevance" else query.sort
+    effective_sort = query.effective_sort
 
-    if effective_sort == "deadline":
+    if effective_sort == "relevance" and query.user_id is not None:
+        tier_expr = _match_tier_expr()
+        score_expr = func.coalesce(UserOpportunityMatch.score, -1)
+        if query.cursor_data is not None:
+            c_tier = int(query.cursor_data["tier"])
+            c_score = int(query.cursor_data["score"])
+            stmt = stmt.where(
+                or_(
+                    tier_expr > c_tier,
+                    and_(tier_expr == c_tier, score_expr < c_score),
+                    and_(
+                        tier_expr == c_tier,
+                        score_expr == c_score,
+                        _relevance_deadline_tiebreak_filter(query.cursor_data),
+                    ),
+                )
+            )
+        stmt = stmt.order_by(
+            tier_expr.asc(),
+            score_expr.desc(),
+            Opportunity.deadline_at.is_(None).asc(),
+            Opportunity.deadline_at.asc(),
+            Opportunity.published_at.desc(),
+            Opportunity.id.desc(),
+        )
+    elif effective_sort == "deadline":
         if query.cursor_data is not None:
             cursor_is_null = bool(query.cursor_data["is_null"])
             cursor_id = UUID(str(query.cursor_data["id"]))
@@ -232,9 +323,15 @@ def list_public_opportunities(
             )
         stmt = stmt.order_by(Opportunity.published_at.desc(), Opportunity.id.desc())
 
-    rows = list(db.scalars(stmt.limit(query.limit + 1)).all())
-    has_more = len(rows) > query.limit
-    return rows[: query.limit], has_more
+    if query.user_id is not None:
+        raw_pairs = list(db.execute(stmt.limit(query.limit + 1)).all())
+        paired = [(row[0], row[1]) for row in raw_pairs]
+    else:
+        raw_opps = list(db.scalars(stmt.limit(query.limit + 1)).all())
+        paired = [(opp, None) for opp in raw_opps]
+
+    has_more = len(paired) > query.limit
+    return paired[: query.limit], has_more
 
 
 def get_public_opportunity_by_id(db: Session, *, opportunity_id: UUID) -> Opportunity | None:

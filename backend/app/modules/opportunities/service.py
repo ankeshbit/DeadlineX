@@ -15,10 +15,20 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings
-from app.core.errors import AppError, BadRequestError, ConflictError, NotFoundError
+from app.core.errors import (
+    AppError,
+    BadRequestError,
+    ConflictError,
+    NotFoundError,
+    UnauthorizedError,
+)
 from app.core.pagination import decode_cursor, encode_cursor
 from app.core.time import IST_ZONE, UTC_ZONE, utcnow
 from app.modules.catalog.service import resolve_skills, validate_active_category_ids
+from app.modules.matching import service as matching_service
+from app.modules.matching.engine import pick_summary_reason
+from app.modules.matching.models import UserOpportunityMatch
+from app.modules.matching.rules import ELIGIBILITY_RANK, MATCHING_ALGORITHM_VERSION
 from app.modules.opportunities import repository
 from app.modules.opportunities.models import Opportunity
 from app.modules.opportunities.schemas import (
@@ -30,6 +40,7 @@ from app.modules.opportunities.schemas import (
     OpportunityCategoryOut,
     OpportunityCreateIn,
     OpportunityDetailOut,
+    OpportunityMatchSummaryOut,
     OpportunityPageOut,
     OpportunityRejectIn,
     OpportunitySkillInput,
@@ -54,6 +65,9 @@ _TRACKING_QUERY_PARAMS = frozenset(
     }
 )
 _VALID_WORK_MODES = frozenset({"remote", "onsite", "hybrid"})
+_VALID_ELIGIBILITY_STATUSES = frozenset(
+    {"eligible", "possibly_eligible", "not_eligible", "unknown"}
+)
 _VALID_APPROVE_SOURCES = frozenset({"pending_verification", "reported"})
 _VALID_REJECT_SOURCES = frozenset({"pending_verification", "reported"})
 
@@ -140,10 +154,50 @@ def _serialize_skills(opp: Opportunity) -> list[OpportunitySkillOut]:
     ]
 
 
-def _to_card_out(opp: Opportunity, *, now: datetime) -> OpportunityCardOut:
+def _build_match_summary(
+    opp: Opportunity,
+    match: UserOpportunityMatch | None,
+    *,
+    current_profile_version: int | None,
+) -> OpportunityMatchSummaryOut | None:
+    if match is None:
+        return None
+    elig = cast(
+        Literal["eligible", "possibly_eligible", "not_eligible", "unknown"],
+        match.eligibility_status,
+    )
+    is_stale = (
+        (current_profile_version is not None and match.profile_version != current_profile_version)
+        or match.opportunity_version != opp.version
+        or match.algorithm_version != MATCHING_ALGORITHM_VERSION
+    )
+    return OpportunityMatchSummaryOut(
+        status=elig,
+        eligibility_status=elig,
+        score=match.score,
+        match_score=match.score,
+        summary_reason=pick_summary_reason(match.eligibility_status, match.reasons or []),
+        missing_info=list(match.missing_info or []),
+        is_stale=is_stale,
+    )
+
+
+def _to_card_out(
+    opp: Opportunity,
+    *,
+    now: datetime,
+    match: UserOpportunityMatch | None = None,
+    current_profile_version: int | None = None,
+    match_summary_override: OpportunityMatchSummaryOut | None = None,
+) -> OpportunityCardOut:
     days_remaining, is_expired = _compute_days_remaining(opp.deadline_at, now)
     if opp.verification_status == "expired":
         is_expired = True
+    summary_out = (
+        match_summary_override
+        if match_summary_override is not None
+        else _build_match_summary(opp, match, current_profile_version=current_profile_version)
+    )
     return OpportunityCardOut(
         id=opp.id,
         title=opp.title,
@@ -162,13 +216,19 @@ def _to_card_out(opp: Opportunity, *, now: datetime) -> OpportunityCardOut:
         last_verified_at=opp.last_checked_at or opp.published_at,
         published_at=opp.published_at,
         skills=_serialize_skills(opp),
-        match=None,
+        match=summary_out,
+        is_matched=summary_out is not None,
         is_saved=False,
     )
 
 
-def _to_detail_out(opp: Opportunity, *, now: datetime) -> OpportunityDetailOut:
-    card = _to_card_out(opp, now=now)
+def _to_detail_out(
+    opp: Opportunity,
+    *,
+    now: datetime,
+    match_summary: OpportunityMatchSummaryOut | None = None,
+) -> OpportunityDetailOut:
+    card = _to_card_out(opp, now=now, match_summary_override=match_summary)
     return OpportunityDetailOut(
         **card.model_dump(),
         description=opp.description,
@@ -242,6 +302,15 @@ def _validate_and_decode_cursor(
                 raise ValueError("is_null must be boolean")
             if not is_null:
                 datetime.fromisoformat(str(data["deadline_at"]))
+        elif effective_sort == "relevance":
+            int(data["tier"])
+            int(data["score"])
+            is_null = data.get("is_null")
+            if not isinstance(is_null, bool):
+                raise ValueError("is_null must be boolean")
+            if not is_null:
+                datetime.fromisoformat(str(data["deadline_at"]))
+            datetime.fromisoformat(str(data["published_at"]))
         else:
             datetime.fromisoformat(str(data["published_at"]))
     except Exception as exc:
@@ -249,20 +318,39 @@ def _validate_and_decode_cursor(
     return data
 
 
-def _build_next_cursor(last: Opportunity, *, effective_sort: str, secret: str) -> str:
+def _build_next_cursor(
+    last_opp: Opportunity,
+    last_match: UserOpportunityMatch | None,
+    *,
+    effective_sort: str,
+    secret: str,
+) -> str:
     if effective_sort == "deadline":
         payload: dict[str, Any] = {
             "sort": "deadline",
-            "is_null": last.deadline_at is None,
-            "deadline_at": last.deadline_at.isoformat() if last.deadline_at else None,
-            "id": str(last.id),
+            "is_null": last_opp.deadline_at is None,
+            "deadline_at": last_opp.deadline_at.isoformat() if last_opp.deadline_at else None,
+            "id": str(last_opp.id),
+        }
+    elif effective_sort == "relevance":
+        assert last_opp.published_at is not None
+        tier = ELIGIBILITY_RANK.get(last_match.eligibility_status, 4) if last_match else 4
+        score = last_match.score if last_match else -1
+        payload = {
+            "sort": "relevance",
+            "tier": tier,
+            "score": score,
+            "is_null": last_opp.deadline_at is None,
+            "deadline_at": last_opp.deadline_at.isoformat() if last_opp.deadline_at else None,
+            "published_at": last_opp.published_at.isoformat(),
+            "id": str(last_opp.id),
         }
     else:
-        assert last.published_at is not None
+        assert last_opp.published_at is not None
         payload = {
             "sort": "newest",
-            "published_at": last.published_at.isoformat(),
-            "id": str(last.id),
+            "published_at": last_opp.published_at.isoformat(),
+            "id": str(last_opp.id),
         }
     return encode_cursor(payload, secret)
 
@@ -271,6 +359,7 @@ def list_public_opportunities(
     db: Session,
     *,
     settings: Settings,
+    current_user_id: UUID | None = None,
     q: str | None = None,
     categories: list[str] | None = None,
     deadline_from: str | None = None,
@@ -280,6 +369,8 @@ def list_public_opportunities(
     location: str | None = None,
     work_modes: list[str] | None = None,
     skills: list[str] | None = None,
+    eligibility: list[str] | None = None,
+    min_score: int | None = None,
     sort: OpportunitySortLiteral = "newest",
     limit: int = 20,
     cursor: str | None = None,
@@ -299,6 +390,27 @@ def list_public_opportunities(
             details=[
                 {"field": "work_mode", "issue": f"unsupported value: {m}"} for m in invalid_modes
             ],
+        )
+
+    cleaned_eligibility = [item.strip().lower() for item in (eligibility or []) if item.strip()]
+    invalid_eligibility = [
+        item for item in cleaned_eligibility if item not in _VALID_ELIGIBILITY_STATUSES
+    ]
+    if invalid_eligibility:
+        raise AppError(
+            "Invalid eligibility filter value",
+            code="validation_error",
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            details=[
+                {"field": "eligibility", "issue": f"unsupported value: {val}"}
+                for val in invalid_eligibility
+            ],
+        )
+
+    if current_user_id is None and (cleaned_eligibility or min_score is not None):
+        raise UnauthorizedError(
+            "Authentication is required to filter by eligibility or match score",
+            code="invalid_token",
         )
 
     parsed_from = _parse_filter_boundary(
@@ -333,7 +445,7 @@ def list_public_opportunities(
             details=[{"field": "deadline_from", "issue": "must be <= deadline_to"}],
         )
 
-    effective_sort = "newest" if sort == "relevance" else sort
+    effective_sort = "newest" if (sort == "relevance" and current_user_id is None) else sort
     cursor_data = _validate_and_decode_cursor(
         cursor, effective_sort=effective_sort, secret=settings.cursor_signing_secret
     )
@@ -348,31 +460,62 @@ def list_public_opportunities(
         location=" ".join(location.split()) if location and location.strip() else None,
         work_modes=list(dict.fromkeys(cleaned_work_modes)),
         skill_filters=[s.strip() for s in (skills or []) if s.strip()],
+        eligibility_statuses=list(dict.fromkeys(cleaned_eligibility)),
+        min_score=min_score,
+        user_id=current_user_id,
         sort=sort,
+        effective_sort=effective_sort,
         limit=limit,
         cursor_data=cursor_data,
     )
 
+    current_profile_version = (
+        matching_service.get_user_profile_version(db, user_id=current_user_id)
+        if current_user_id is not None
+        else None
+    )
     rows, has_more = repository.list_public_opportunities(db, query=feed_query, now=now)
     next_cursor = (
         _build_next_cursor(
-            rows[-1], effective_sort=effective_sort, secret=settings.cursor_signing_secret
+            rows[-1][0],
+            rows[-1][1],
+            effective_sort=effective_sort,
+            secret=settings.cursor_signing_secret,
         )
         if has_more and rows
         else None
     )
     return OpportunityPageOut(
-        items=[_to_card_out(opp, now=now) for opp in rows],
+        items=[
+            _to_card_out(
+                opp,
+                now=now,
+                match=match_row,
+                current_profile_version=current_profile_version,
+            )
+            for opp, match_row in rows
+        ],
         next_cursor=next_cursor,
     )
 
 
-def get_public_opportunity_detail(db: Session, *, opportunity_id: UUID) -> OpportunityDetailOut:
+def get_public_opportunity_detail(
+    db: Session,
+    *,
+    opportunity_id: UUID,
+    current_user_id: UUID | None = None,
+) -> OpportunityDetailOut:
     """Return a single verified, non-scam reported, or expired (non-archived) opportunity."""
     opp = repository.get_public_opportunity_by_id(db, opportunity_id=opportunity_id)
     if opp is None:
         raise NotFoundError("Opportunity not found")
-    return _to_detail_out(opp, now=utcnow())
+    match_summary: OpportunityMatchSummaryOut | None = None
+    if current_user_id is not None:
+        summary_dict = matching_service.get_opportunity_match_summary_data(
+            db, user_id=current_user_id, opportunity_id=opportunity_id
+        )
+        match_summary = OpportunityMatchSummaryOut.model_validate(summary_dict)
+    return _to_detail_out(opp, now=utcnow(), match_summary=match_summary)
 
 
 def _resolve_skill_assignments(

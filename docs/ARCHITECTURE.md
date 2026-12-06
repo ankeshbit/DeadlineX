@@ -55,7 +55,7 @@ Every domain module follows:
 | `security.py` | Firebase Admin SDK init (supports `FIREBASE_AUTH_EMULATOR_HOST`), token verification, dependencies: `get_current_user`, `get_optional_current_user`, `require_verified`, `require_admin`, `allow_public` |
 | `errors.py` | Canonical JSON error envelope `{error: {code, message, details, request_id}}` and exception handlers |
 | `logging.py` | Structured JSON logging with `request_id` correlation, redacting tokens/emails/bodies |
-| `rate_limit.py` | Redis-backed sliding/fixed window rate limiter (FastAPI dependency) |
+| `rate_limit.py` | Redis-backed fixed-window rate limiter with process-local fallback for isolated tests |
 | `pagination.py` | HMAC-SHA256 signed base64url keyset cursors (`sort_value`, `id`) |
 | `time.py` | UTC normalization, `Asia/Kolkata` date-only EOD (`23:59:59 IST`), IANA timezone validation, DST-safe reminder calculation |
 
@@ -67,7 +67,7 @@ Every domain module follows:
 | `profiles` | P1 | `GET/PATCH /v1/me/profile`, `GET /v1/me/onboarding`, `PUT /v1/me/skills`, `DELETE /v1/me/skills/{skill_id}`, `GET/PATCH /v1/me/settings`, onboarding completion tracking, increments `profile_version` |
 | `catalog` | P1 | `categories` (extensible JSON schema attributes), `skills` typeahead (`GET /v1/skills`), `GET /v1/categories`, `GET /v1/filters/meta` |
 | `opportunities` | P1 / P4 | Public feed (`GET /v1/opportunities` with FTS `tsvector`, `pg_trgm`, filters, keyset pagination), detail (`GET /v1/opportunities/{id}`), lifecycle state machine; P4: user reporting (`POST /v1/opportunities/{id}/report`) |
-| `matching` | P1 | Pure `engine.py` (hard criteria → 4 statuses; weighted 0–100 preference score; explainable `reasons[]`), `service.py` (bulk recompute & `user_opportunity_matches` persistence), `/v1/me/matches/{id}`, `/v1/me/recommendations` |
+| `matching` | P1 | `rules.py` (centralized weights `40/25/15/10/10`, aliases, `MATCHING_ALGORITHM_VERSION`), pure `engine.py` (4 hard statuses, 0–100 breakdown, `missing_info[]`, `reasons[]`), bounded batch `service.py` + `repository.py` (`user_opportunity_matches` sync upsert on profile/skill/opportunity changes), `GET /v1/me/matches`, `POST /v1/me/matches/refresh`, `GET /v1/opportunities/{id}/match`, `GET /v1/me/matches/{id}`, and `GET /v1/opportunities?sort=relevance` LEFT JOIN |
 | `saved` | P1 / P3 | `PUT/DELETE/GET /v1/me/saved`; P3 hook to schedule/cancel default reminders |
 | `applications` | P1 / P3 | Tracker CRUD (`POST/GET/PATCH/DELETE /v1/me/applications`), 9 statuses, `application_status_history`, P3 hook to cancel reminders on terminal statuses |
 | `reminders` | P3 | `GET/POST/DELETE /v1/me/reminders`, `GET /v1/me/calendar`, `GET /v1/me/dashboard`, reminder generation/rescheduling/cancellation, `dedupe_key` enforcement |

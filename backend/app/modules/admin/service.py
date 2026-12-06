@@ -8,6 +8,7 @@ from uuid import UUID
 from sqlalchemy.orm import Session
 
 from app.modules.admin.repository import create_audit_log
+from app.modules.matching import service as matching_service
 from app.modules.opportunities import service as opp_service
 from app.modules.opportunities.schemas import (
     AdminOpportunityDetailOut,
@@ -111,6 +112,7 @@ def update_opportunity(
                 ip=ip,
                 user_agent=user_agent,
             )
+            matching_service.refresh_matches_for_opportunity(db, opportunity_id=out.id)
         db.commit()
         return out
     except Exception:
@@ -146,6 +148,7 @@ def approve_opportunity(
             ip=ip,
             user_agent=user_agent,
         )
+        matching_service.refresh_matches_for_opportunity(db, opportunity_id=out.id)
         db.commit()
         return out
     except Exception:
@@ -181,6 +184,7 @@ def reject_opportunity(
             ip=ip,
             user_agent=user_agent,
         )
+        matching_service.remove_matches_for_opportunity(db, opportunity_id=out.id)
         db.commit()
         return out
     except Exception:

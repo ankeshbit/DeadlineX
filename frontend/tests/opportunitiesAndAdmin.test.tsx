@@ -267,6 +267,52 @@ describe("Opportunities student feed and Admin publishing UI", () => {
       }
       if (url.endsWith("/v1/me")) return jsonResp(makeMe("student"));
       if (url.endsWith("/v1/categories")) return jsonResp({ items: [CAT_INTERNSHIPS] });
+      if (url.endsWith(`/v1/opportunities/${page1Card.id}/match`)) {
+        return jsonResp({
+          opportunity_id: page1Card.id,
+          eligibility_status: "eligible",
+          match_score: 85,
+          score: 85,
+          summary_reason: "Listing is marked open to all college students.",
+          reasons: [
+            {
+              criterion: "open_to_all",
+              result: "pass",
+              text: "Listing is marked open to all college students.",
+            },
+          ],
+          missing_info: [],
+          score_breakdown: {
+            algorithm_version: "1.0.0",
+            total_score: 85,
+            disqualified_by_eligibility: false,
+            weights: {
+              skills: 40,
+              academic_relevance: 25,
+              category_preference: 15,
+              location_work_mode: 10,
+              completeness_freshness: 10,
+            },
+            components: [
+              {
+                key: "skills",
+                label: "Skills match",
+                score: 0,
+                max_score: 40,
+                explanation: "No skills listed.",
+              },
+            ],
+            matched_skills: [],
+            missing_required_skills: [],
+            missing_optional_skills: [],
+          },
+          algorithm_version: "1.0.0",
+          profile_version: 1,
+          opportunity_version: 1,
+          computed_at: "2026-12-05T10:00:00Z",
+          is_stale: false,
+        });
+      }
       if (url.includes(`/v1/opportunities/${page1Card.id}`)) return jsonResp(detailData);
       if (url.includes("cursor=cur-2")) {
         return jsonResp({

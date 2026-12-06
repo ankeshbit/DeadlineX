@@ -172,6 +172,8 @@ export interface SettingsPatch {
 }
 
 export type WorkMode = "remote" | "onsite" | "hybrid";
+export type EligibilityStatus = "eligible" | "possibly_eligible" | "not_eligible" | "unknown";
+export type ReasonResult = "pass" | "fail" | "unknown";
 export type VerificationStatus =
   | "pending_verification"
   | "verified"
@@ -179,7 +181,103 @@ export type VerificationStatus =
   | "expired"
   | "reported";
 export type OpportunitySort = "newest" | "deadline" | "relevance";
+export type MatchSort = "score" | "relevance" | "newest" | "deadline";
 export type LinkStatus = "ok" | "broken" | "unchecked";
+
+export interface MatchReasonOut {
+  criterion: string;
+  result: ReasonResult;
+  text: string;
+}
+
+export interface MissingInfoWarningOut {
+  source: "profile" | "opportunity";
+  field: string;
+  message: string;
+}
+
+export interface ScoreComponentOut {
+  key: string;
+  label: string;
+  score: number;
+  max_score: number;
+  explanation: string;
+}
+
+export interface ScoreBreakdownOut {
+  algorithm_version: string;
+  total_score: number;
+  disqualified_by_eligibility: boolean;
+  weights: Record<string, number>;
+  components: ScoreComponentOut[];
+  matched_skills: string[];
+  missing_required_skills: string[];
+  missing_optional_skills: string[];
+}
+
+export interface OpportunityMatchSummaryOut {
+  status: EligibilityStatus;
+  eligibility_status?: EligibilityStatus;
+  score: number;
+  match_score?: number;
+  summary_reason?: string | null;
+  missing_info?: MissingInfoWarningOut[];
+  is_stale?: boolean;
+}
+
+export interface MatchResultOut {
+  opportunity_id: string;
+  eligibility_status: EligibilityStatus;
+  match_score: number;
+  score: number;
+  summary_reason: string | null;
+  reasons: MatchReasonOut[];
+  missing_info: MissingInfoWarningOut[];
+  score_breakdown: ScoreBreakdownOut;
+  algorithm_version: string;
+  profile_version: number;
+  opportunity_version: number;
+  computed_at: string;
+  is_stale: boolean;
+}
+
+export interface MatchOpportunitySnippetOut {
+  id: string;
+  title: string;
+  organization: string;
+  category: OpportunityCategoryOut;
+  summary: string | null;
+  deadline_at: string | null;
+  deadline_has_time: boolean;
+  days_remaining: number | null;
+  is_expired: boolean;
+  is_rolling: boolean;
+  location: string | null;
+  work_mode: WorkMode | null;
+  verification_status: VerificationStatus;
+  published_at: string | null;
+}
+
+export interface UserMatchItemOut extends MatchResultOut {
+  opportunity: MatchOpportunitySnippetOut;
+}
+
+export interface UserMatchesPageOut {
+  items: UserMatchItemOut[];
+  next_cursor: string | null;
+}
+
+export interface MatchRefreshOut {
+  evaluated_count: number;
+  eligible_count: number;
+  possibly_eligible_count: number;
+  not_eligible_count: number;
+  unknown_count: number;
+  removed_stale_count: number;
+  profile_version: number;
+  algorithm_version: string;
+  refreshed_at: string;
+}
 
 export interface OpportunityCategoryOut {
   id: string;
@@ -228,7 +326,8 @@ export interface OpportunityCardOut {
   last_verified_at: string | null;
   published_at: string | null;
   skills: OpportunitySkillOut[];
-  match: { status: string; score: number } | null;
+  match: OpportunityMatchSummaryOut | null;
+  is_matched?: boolean;
   is_saved: boolean;
 }
 
@@ -347,7 +446,17 @@ export interface OpportunityListParams {
   location?: string;
   work_mode?: WorkMode[];
   skill?: string[];
+  eligibility?: EligibilityStatus[];
+  min_score?: number;
   sort?: OpportunitySort;
+  limit?: number;
+  cursor?: string | null;
+}
+
+export interface UserMatchesListParams {
+  eligibility_status?: EligibilityStatus[];
+  min_score?: number;
+  sort?: MatchSort;
   limit?: number;
   cursor?: string | null;
 }

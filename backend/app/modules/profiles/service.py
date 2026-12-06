@@ -11,6 +11,7 @@ from app.core.errors import NotFoundError
 from app.core.time import utcnow
 from app.modules.catalog.schemas import SkillOut
 from app.modules.catalog.service import resolve_skills, validate_active_category_ids
+from app.modules.matching import service as matching_service
 from app.modules.profiles import repository
 from app.modules.profiles.models import UserProfile
 from app.modules.profiles.schemas import (
@@ -163,6 +164,8 @@ def patch_profile(db: Session, *, user_id: UUID, payload: ProfilePatch) -> Profi
         profile.updated_at = utcnow()
 
     db.flush()
+    if fields_set:
+        matching_service.refresh_user_matches_in_tx(db, user_id=user_id)
     db.commit()
     db.refresh(profile)
     return _build_profile_out(db, profile=profile)
@@ -183,6 +186,8 @@ def replace_skills(db: Session, *, user_id: UUID, payload: UserSkillsPut) -> Use
         skill_ids=[skill.id for skill in resolved],
     )
     new_version = repository.increment_profile_version(db, user_id=user_id)
+    db.flush()
+    matching_service.refresh_user_matches_in_tx(db, user_id=user_id)
     db.commit()
     return UserSkillsOut(
         skills=[SkillOut.model_validate(skill) for skill in updated_skills],
@@ -200,6 +205,8 @@ def remove_skill(db: Session, *, user_id: UUID, skill_id: UUID) -> UserSkillsOut
 
     new_version = repository.increment_profile_version(db, user_id=user_id)
     remaining = repository.get_user_skills(db, user_id=user_id)
+    db.flush()
+    matching_service.refresh_user_matches_in_tx(db, user_id=user_id)
     db.commit()
     return UserSkillsOut(
         skills=[SkillOut.model_validate(skill) for skill in remaining],

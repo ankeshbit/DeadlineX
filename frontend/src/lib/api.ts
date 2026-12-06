@@ -7,6 +7,8 @@ import type {
   AuthSyncOut,
   CategoryListOut,
   FilterMetaOut,
+  MatchRefreshOut,
+  MatchResultOut,
   MeOut,
   OnboardingStatusOut,
   OpportunityCreateIn,
@@ -19,6 +21,8 @@ import type {
   SettingsOut,
   SettingsPatch,
   SkillListOut,
+  UserMatchesListParams,
+  UserMatchesPageOut,
   UserSkillsOut,
   UserSkillsPut,
 } from "@/types/api";
@@ -31,8 +35,11 @@ export const queryKeys = {
   categories: ["categories"] as const,
   filtersMeta: ["filtersMeta"] as const,
   skills: (q: string, limit = 15) => ["skills", q, limit] as const,
-  opportunities: (params: OpportunityListParams) => ["opportunities", params] as const,
+  opportunities: (params: OpportunityListParams, scope: "auth" | "anon" = "anon") =>
+    ["opportunities", scope, params] as const,
   opportunityDetail: (id: string) => ["opportunityDetail", id] as const,
+  opportunityMatch: (id: string) => ["opportunityMatch", id] as const,
+  matches: (params: UserMatchesListParams) => ["matches", params] as const,
   adminOpportunities: (params: AdminOpportunityListParams) =>
     ["adminOpportunities", params] as const,
   adminOpportunityDetail: (id: string) => ["adminOpportunityDetail", id] as const,
@@ -77,7 +84,7 @@ export function createDeadlineXApi(client: ApiClient) {
 
     listOpportunities: (params: OpportunityListParams = {}): Promise<OpportunityPageOut> =>
       client.request<OpportunityPageOut>("/v1/opportunities", {
-        auth: "none",
+        auth: "optional",
         query: {
           q: params.q,
           category: params.category,
@@ -86,6 +93,8 @@ export function createDeadlineXApi(client: ApiClient) {
           location: params.location,
           work_mode: params.work_mode,
           skill: params.skill,
+          eligibility: params.eligibility,
+          min_score: params.min_score,
           sort: params.sort,
           limit: params.limit,
           cursor: params.cursor,
@@ -93,7 +102,24 @@ export function createDeadlineXApi(client: ApiClient) {
       }),
 
     getOpportunityDetail: (id: string): Promise<OpportunityDetailOut> =>
-      client.request<OpportunityDetailOut>(`/v1/opportunities/${id}`, { auth: "none" }),
+      client.request<OpportunityDetailOut>(`/v1/opportunities/${id}`, { auth: "optional" }),
+
+    getOpportunityMatch: (id: string): Promise<MatchResultOut> =>
+      client.request<MatchResultOut>(`/v1/opportunities/${id}/match`),
+
+    listMyMatches: (params: UserMatchesListParams = {}): Promise<UserMatchesPageOut> =>
+      client.request<UserMatchesPageOut>("/v1/me/matches", {
+        query: {
+          eligibility_status: params.eligibility_status,
+          min_score: params.min_score,
+          sort: params.sort,
+          limit: params.limit,
+          cursor: params.cursor,
+        },
+      }),
+
+    refreshMyMatches: (): Promise<MatchRefreshOut> =>
+      client.request<MatchRefreshOut>("/v1/me/matches/refresh", { method: "POST" }),
 
     listAdminOpportunities: (
       params: AdminOpportunityListParams = {},

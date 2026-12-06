@@ -18,6 +18,7 @@ from app.core.logging import configure_logging, request_id_ctx
 from app.modules.admin.router import router as admin_router
 from app.modules.auth.router import router as auth_router
 from app.modules.catalog.router import router as catalog_router
+from app.modules.matching.router import router as matching_router
 from app.modules.opportunities.router import router as opportunities_router
 from app.modules.profiles.router import router as profiles_router
 from app.modules.users.router import router as users_router
@@ -91,6 +92,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(profiles_router)
     application.include_router(catalog_router)
     application.include_router(opportunities_router)
+    application.include_router(matching_router)
     application.include_router(admin_router)
     return application
 

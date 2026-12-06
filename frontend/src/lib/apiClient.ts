@@ -1,7 +1,7 @@
 import { getFrontendEnv } from "@/lib/env";
 import type { ApiErrorDetailItem, ApiErrorEnvelope } from "@/types/api";
 
-export type RequestAuthMode = "required" | "none";
+export type RequestAuthMode = "required" | "optional" | "none";
 
 export type QueryParamValue =
   | string
@@ -183,6 +183,12 @@ export class ApiClient {
         await this.onUnauthorized?.();
         throw new ApiError(401, "invalid_token", "Your session has expired. Please log in again.");
       }
+    } else if (authMode === "optional") {
+      try {
+        token = await this.getToken(false);
+      } catch {
+        token = null;
+      }
     }
 
     let response: Response;
@@ -195,7 +201,7 @@ export class ApiClient {
       throw new ApiError(0, "network_error", "Unable to reach the DeadlineX server. Please try again.");
     }
 
-    if (response.status === 401 && authMode === "required") {
+    if (response.status === 401 && (authMode === "required" || (authMode === "optional" && token))) {
       let refreshedToken: string | null = null;
       try {
         refreshedToken = await this.getToken(true);
@@ -214,7 +220,7 @@ export class ApiClient {
         }
       }
 
-      if (response.status === 401) {
+      if (response.status === 401 && authMode === "required") {
         const parsed = await parseResponseBody(response);
         await this.onUnauthorized?.();
         throw toApiError(401, parsed);

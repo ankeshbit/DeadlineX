@@ -41,6 +41,8 @@ class Settings(BaseSettings):
     firebase_service_account_base64: str | None = None
 
     cursor_signing_secret: str = "replace-with-local-dev-cursor-secret"
+    match_refresh_max_requests: int = Field(default=10, ge=1, le=200)
+    match_refresh_window_seconds: int = Field(default=60, ge=1, le=3600)
 
     email_provider: Literal["smtp", "resend", "console"] = "smtp"
     smtp_host: str = "localhost"

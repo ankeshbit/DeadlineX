@@ -2,7 +2,7 @@
 
 Opportunity discovery, transparent eligibility matching, application tracking, and reliable deadline reminders for Indian college students.
 
-> **Current status:** Phase 1 — Task `P1-06` (Opportunities Domain & Minimal Admin Publishing).
+> **Current status:** Phase 1 — Task `P1-07` (Rule-Based Eligibility Matching & Personalized Recommendations).
 
 ---
 
@@ -210,6 +210,24 @@ Example response excerpt:
   }
 }
 ```
+
+---
+
+## Eligibility Matching & Personalized Recommendations (P1-07)
+
+DeadlineX evaluates active opportunities against each student's profile deterministically using `app/modules/matching/engine.py` (`MATCHING_ALGORITHM_VERSION = "1.0.0"`):
+
+- **Eligibility Classifications:** `eligible` (*Meets listed requirements*), `possibly_eligible`, `unknown`, `not_eligible`. Missing student data never satisfies requirements, missing opportunity data yields `unknown` (zero fabricated points), and hard conflicts override preference scores.
+- **Score Weights (`0–100`):** Skills (`40`), Academic & profile relevance (`25`), Category preference (`15`), Location & work-mode preference (`10`), Completeness & freshness (`10`).
+- **Persistence & Refresh Triggers:** Stored in `user_opportunity_matches` (migration `0002_p1_07_matching` adds `score_breakdown`, `missing_info`, `algorithm_version`, `opportunity_version`, and indexes). Refreshed synchronously in bounded batches (`200` items/batch) on `PATCH /v1/me/profile`, `PUT/DELETE /v1/me/skills`, admin opportunity publish/edit/reject, and rate-limited `POST /v1/me/matches/refresh`.
+
+| Method & Path | Auth | Purpose |
+|---|---|---|
+| `GET /v1/me/matches` | User | List persisted active matches (`eligibility_status[]`, `min_score`, `sort=score\|relevance\|newest\|deadline`, signed cursor) |
+| `POST /v1/me/matches/refresh` | User | Rate-limited match recalculation (`429 rate_limited` on abuse) |
+| `GET /v1/opportunities/{opportunity_id}/match` | User | Full match breakdown, reasons, matched/missing skills, and warnings |
+| `GET /v1/me/matches/{opportunity_id}` | User | Student-scoped alias returning single-opportunity match details |
+| `GET /v1/opportunities` | Optional User | Public feed enriched with persisted `match` summary, `eligibility[]`, `min_score`, and keyset `sort=relevance` |
 
 ---
 

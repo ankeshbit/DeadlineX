@@ -44,6 +44,15 @@ class UserOpportunityMatch(CreatedAtMixin, Base):
             "eligibility_status",
             text("score DESC"),
         ),
+        Index(
+            "ix_user_opportunity_matches_user_score",
+            "user_id",
+            text("score DESC"),
+        ),
+        Index(
+            "ix_user_opportunity_matches_opportunity_id",
+            "opportunity_id",
+        ),
     )
 
     user_id: Mapped[UUID] = mapped_column(
@@ -61,7 +70,19 @@ class UserOpportunityMatch(CreatedAtMixin, Base):
     reasons: Mapped[list[dict[str, Any]]] = mapped_column(
         JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb")
     )
+    score_breakdown: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default=text("'{}'::jsonb")
+    )
+    missing_info: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb")
+    )
+    algorithm_version: Mapped[str] = mapped_column(
+        Text, nullable=False, default="1.0.0", server_default=text("'1.0.0'")
+    )
     profile_version: Mapped[int] = mapped_column(Integer, nullable=False)
+    opportunity_version: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=1, server_default=text("1")
+    )
     computed_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )

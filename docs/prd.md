@@ -454,36 +454,33 @@ list
 in list
 pass; else fail
 Step 2 — Aggregate status.
-1.  Any hard criterion fails → not_eligible.
-2.  Else if every hard criterion that the opportunity specifies passes and at least one criterion was specified → eligible.
-3.  Else if some criteria pass and others are unknown because of missing user data → possibly_eligible (with "complete your profile" prompt).
-4.  Else if the opportunity specifies no machine-readable eligibility, or the only evidence is unknown because of missing opportunity data → unknown ("Eligibility not specified — check the official page").
-Note: "eligible" means "meets the restrictions we could read". The UI wording is "Meets listed requirements" with a tooltip: "Based on the criteria we could verify. Always confirm on the official page." The enum remains eligible.
-Step 3 — Preference score (0–100) used for ranking within a status tier.
+1.  Any hard criterion fails → `not_eligible`.
+2.  Else if any requirement is uncertain/ambiguous, a required student profile field (`degree`, `branch`, `current_year`, `graduation_year`) is missing when evaluated, or unmapped requirements exist in structured `eligibility` JSONB (`min_cgpa`, `gender`, `citizenship`, etc.) or `eligibility_text` → `possibly_eligible` (with explicit `missing_info[]` / uncertainty explanation).
+3.  Else if every structured hard criterion passes and at least one structured criterion was evaluated (`open_to_all` requires core student degree & branch populated) → `eligible`.
+4.  Else (no structured eligibility criteria specified) → `unknown` ("Eligibility requirements are not specified in structured form — check the official page").
+Note: "eligible" means "meets the restrictions we could verify". The UI wording is "Meets listed requirements" with a tooltip: "Based on the criteria we could verify. Always confirm on the official page." The enum remains `eligible`. Missing student data never satisfies a requirement, and missing opportunity data never receives fabricated positive points.
+Step 3 — Weighted preference score (0–100; `MATCHING_ALGORITHM_VERSION = "1.0.0"`), persisted alongside eligibility classification (DEC-011):
 Component
 Weight
 Rule
-Skill overlap
-35
-matched_required_skills / total_required_skills (if none listed: neutral 50% of weight); partial credit for nice_to_have
+Skills match
+40
+Required & optional skill overlap (`32` required / `8` optional when both present; `40` if required-only; `20–40` if optional-only); `0` if opportunity lists no skills (no fabricated points)
+Academic / profile relevance
+25
+Structured academic alignment (`0–15`, `0` on hard fail or absent structured criteria) + student interests overlap (`0–10`; neutral `5` if interests omitted on described opportunity)
 Category preference
-20
-In user's preferred categories: full; else 0
-Interest/keyword overlap
 15
-Overlap between user interests and opportunity tags
-Work mode / location
-15
-Remote-preferred ↔ remote: full; city match: full; mismatch: 0; unknown: 50%
-Deadline urgency
+`15` if in active `preferred_category_ids`, `0` if outside explicit preferences, neutral `8` if omitted
+Location / work-mode preference
 10
-Soon (≤ 14 days) gets a boost so feed surfaces actionable items; expired never shown
-Freshness
-5
-Published within 7 days
-Ranking order: eligible > possibly_eligible > unknown > not_eligible (hidden by default); within each tier, by score desc, then deadline asc. Eligibility restrictions therefore always override preference ranking.
-Explanations. The response includes reasons: [{criterion, result, text}], e.g. {criterion:"branch", result:"pass", text:"Open to CSE, IT, ECE — you're CSE"}; {criterion:"year", result:"unknown", text:"Your academic year isn't set"}.
-Computation strategy. Compute on read for the feed (cheap pure functions, 20 items per page) and persist to user_opportunity_matches for (a) notification targeting, (b) analytics, (c) cached sorted feeds. Recompute when the user profile changes (Celery task) or an opportunity is published/edited. Matching logic is a pure module (app/matching/engine.py) with golden-file tests.
+Remote/mode compatibility + normalized Indian city aliases (`5` neutral if optional preferences omitted; `0` if opportunity specifies neither location nor work_mode)
+Completeness & freshness
+10
+Opportunity metadata completeness (`0–6`) + publish recency (`0–4`)
+Ranking order (`sort=relevance`): `eligible` > `possibly_eligible` > `unknown` > `not_eligible`; within each tier, by `score DESC`, `deadline_at ASC NULLS LAST`, `published_at DESC`, `id DESC`. A hard eligibility failure always sets `eligibility_status = "not_eligible"` and never ranks ahead of eligible opportunities regardless of skill score.
+Explanations & versioning. Responses include `reasons: [{criterion, result, text}]`, `missing_info: [{source, field, message}]`, `score_breakdown`, `algorithm_version`, `profile_version`, `opportunity_version`, and `is_stale`.
+Computation strategy. Matches are computed by pure deterministic module `app/modules/matching/engine.py` (with centralized rules/aliases in `rules.py`) and persisted in `user_opportunity_matches` via bounded batch `ON CONFLICT` upserts (`200` items/batch) synchronously on profile/skill changes, admin publish/edit/reject, and rate-limited `POST /v1/me/matches/refresh`. `GET /v1/opportunities` joins persisted `user_opportunity_matches` without recomputing the full catalog on read.
 9.4 Confidence scoring and calibration
 Per-field confidence ∈ [0,1], combined into an overall score.
 Signal
@@ -1134,7 +1131,7 @@ Indexes: (user_id, created_at DESC), partial (user_id) WHERE read_at IS NULL AND
 notification_preferences
 user_id FK CASCADE, type, channel, enabled BOOLEAN; PK (user_id, type, channel). Also reminder_defaults JSONB on user_profiles (e.g., [10080, 4320, 1440, 0]), email_digest_day SMALLINT.
 user_opportunity_matches
-user_id FK CASCADE, opportunity_id FK CASCADE, eligibility_status CHECK in (4 values), score SMALLINT 0..100, reasons JSONB, profile_version INT, computed_at. PK (user_id, opportunity_id); index (user_id, eligibility_status, score DESC).
+user_id FK CASCADE, opportunity_id FK CASCADE, eligibility_status CHECK in (4 values), score SMALLINT 0..100, reasons JSONB, score_breakdown JSONB, missing_info JSONB, algorithm_version TEXT, profile_version INT, opportunity_version INT, computed_at TIMESTAMPTZ. PK (user_id, opportunity_id); indexes: (user_id, eligibility_status, score DESC), (user_id, score DESC), (opportunity_id). (Extended via Alembic migration 0002_p1_07_matching.)
 audit_logs (append-only)
 id, actor_user_id FK SET NULL, action TEXT, entity_type, entity_id UUID, before JSONB, after JSONB, ip INET, user_agent TEXT, created_at. Index (entity_type, entity_id), (actor_user_id, created_at DESC). The app DB role has INSERT/SELECT only on this table (no UPDATE/DELETE grants).
 12.3 Tracking updates without losing history
@@ -1343,7 +1340,7 @@ GET
 /v1/opportunities
 Feed with search, filters, sort
 Public (match data only if token present)
-q, category[], deadline_from, deadline_to, deadline_within_days, location, work_mode[], skill[], eligibility[], sort=relevance|deadline|newest, limit, cursor
+q, category[], deadline_from, deadline_to, deadline_within_days, no_deadline, location, work_mode[], skill[], eligibility[], min_score, sort=relevance|deadline|newest, limit, cursor
 Page[OpportunityCard]
 422
 GET
@@ -1381,7 +1378,7 @@ Public
 —
 FilterMeta
 —
-Public endpoints only return verified, non-archived, non-expired items. Sort relevance requires auth and a profile; otherwise falls back to newest.
+Public endpoints only return verified, non-expired, non-archived (and non-scam reported) items. `sort=relevance` ranks persisted matches by eligibility tier + score when authenticated and falls back to `newest` when anonymous; filtering by `eligibility[]` or `min_score` requires authentication.
 Eligibility matching
 Method
 URL
@@ -1389,15 +1386,25 @@ Purpose
 Auth
 Response
 GET
-/v1/me/matches/{opportunity_id}
-Eligibility status, score and reasons for one item
+/v1/me/matches
+Paginated persisted matches (`eligibility_status[]`, `min_score`, `sort=score|relevance|newest|deadline`, `cursor`)
 User
-MatchOut {status, score, reasons[]}
+UserMatchesPageOut
+POST
+/v1/me/matches/refresh
+Rate-limited synchronous bounded-batch match recalculation for current user
+User
+MatchRefreshOut
 GET
-/v1/me/recommendations?limit=10
-Top matches for the dashboard
+/v1/opportunities/{opportunity_id}/match
+Full eligibility status, breakdown, reasons, and missing info warnings for one opportunity
 User
-Page[OpportunityCard+match]
+MatchResultOut
+GET
+/v1/me/matches/{opportunity_id}
+Student-scoped alias returning MatchResultOut
+User
+MatchResultOut
 Saved opportunities
 Method
 URL

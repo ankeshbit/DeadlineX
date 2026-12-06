@@ -123,10 +123,15 @@ class OpportunityVerificationOut(BaseModel):
 
 
 class OpportunityMatchSummaryOut(BaseModel):
-    """Placeholder match summary slot populated in P1-07."""
+    """Summary of persisted student eligibility match shown on opportunity cards."""
 
     status: Literal["eligible", "possibly_eligible", "not_eligible", "unknown"]
+    eligibility_status: Literal["eligible", "possibly_eligible", "not_eligible", "unknown"]
     score: int
+    match_score: int
+    summary_reason: str | None = None
+    missing_info: list[dict[str, Any]] = Field(default_factory=list)
+    is_stale: bool = False
 
 
 class OpportunityCardOut(BaseModel):
@@ -150,6 +155,7 @@ class OpportunityCardOut(BaseModel):
     published_at: datetime | None
     skills: list[OpportunitySkillOut]
     match: OpportunityMatchSummaryOut | None = None
+    is_matched: bool = False
     is_saved: bool = False
 
 

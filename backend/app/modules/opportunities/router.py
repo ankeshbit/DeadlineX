@@ -45,6 +45,8 @@ def read_opportunities(
     location: Annotated[str | None, Query(max_length=120)] = None,
     work_mode: Annotated[list[str] | None, Query()] = None,
     skill: Annotated[list[str] | None, Query()] = None,
+    eligibility: Annotated[list[str] | None, Query()] = None,
+    min_score: Annotated[int | None, Query(ge=0, le=100)] = None,
     sort: Annotated[OpportunitySortLiteral, Query()] = "newest",
     limit: Annotated[int, Query(ge=1, le=50)] = 20,
     cursor: Annotated[str | None, Query(max_length=2048)] = None,
@@ -53,6 +55,7 @@ def read_opportunities(
     return list_public_opportunities(
         db,
         settings=settings,
+        current_user_id=_optional_user.id if _optional_user is not None else None,
         q=q,
         categories=_merge_list_param(request, "category", category),
         deadline_from=deadline_from,
@@ -62,6 +65,8 @@ def read_opportunities(
         location=location,
         work_modes=_merge_list_param(request, "work_mode", work_mode),
         skills=_merge_list_param(request, "skill", skill),
+        eligibility=_merge_list_param(request, "eligibility", eligibility),
+        min_score=min_score,
         sort=sort,
         limit=limit,
         cursor=cursor,
@@ -75,4 +80,8 @@ def read_opportunity_detail(
     db: Annotated[Session, Depends(get_db)],
 ) -> OpportunityDetailOut:
     """Fetch detailed information for a verified, non-scam reported, or expired opportunity."""
-    return get_public_opportunity_detail(db, opportunity_id=opportunity_id)
+    return get_public_opportunity_detail(
+        db,
+        opportunity_id=opportunity_id,
+        current_user_id=_optional_user.id if _optional_user is not None else None,
+    )
