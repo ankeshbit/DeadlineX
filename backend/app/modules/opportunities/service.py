@@ -168,6 +168,11 @@ def _to_admin_out(opp: Opportunity) -> AdminOpportunityOut:
     )
 
 
+def serialize_admin_opportunity(opp: Opportunity) -> AdminOpportunityOut:
+    """Serialize an eagerly loaded Opportunity model for administrative views."""
+    return _to_admin_out(opp)
+
+
 def _validate_and_decode_cursor(
     cursor: str | None,
     *,

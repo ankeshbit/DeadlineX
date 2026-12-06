@@ -29,6 +29,20 @@ import type {
   SettingsOut,
   SettingsPatch,
   SkillListOut,
+  SourceCreateIn,
+  SourceDetailOut,
+  SourceListOut,
+  SourceListParams,
+  SourceOut,
+  SourceRunListOut,
+  SourceRunOut,
+  SourceUpdateIn,
+  SubmissionApproveIn,
+  SubmissionDetailOut,
+  SubmissionListOut,
+  SubmissionMarkDuplicateIn,
+  SubmissionRejectIn,
+  SubmissionsListParams,
   TrackerSummaryOut,
   UserMatchesListParams,
   UserMatchesPageOut,
@@ -57,6 +71,11 @@ export const queryKeys = {
   adminOpportunities: (params: AdminOpportunityListParams) =>
     ["adminOpportunities", params] as const,
   adminOpportunityDetail: (id: string) => ["adminOpportunityDetail", id] as const,
+  adminSources: (params: SourceListParams = {}) => ["adminSources", params] as const,
+  adminSourceDetail: (id: string) => ["adminSourceDetail", id] as const,
+  adminSourceRuns: (id: string) => ["adminSourceRuns", id] as const,
+  adminSubmissions: (params: SubmissionsListParams = {}) => ["adminSubmissions", params] as const,
+  adminSubmissionDetail: (id: string) => ["adminSubmissionDetail", id] as const,
 };
 
 export function createDeadlineXApi(client: ApiClient) {
@@ -246,6 +265,94 @@ export function createDeadlineXApi(client: ApiClient) {
 
     getTrackerSummary: (): Promise<TrackerSummaryOut> =>
       client.request<TrackerSummaryOut>("/v1/me/tracker-summary"),
+
+    listAdminSources: (params: SourceListParams = {}): Promise<SourceListOut> =>
+      client.request<SourceListOut>("/v1/admin/sources", {
+        query: {
+          enabled: params.enabled,
+          source_type: params.source_type || undefined,
+          q: params.q,
+          limit: params.limit,
+          offset: params.offset,
+        },
+      }),
+
+    getAdminSourceDetail: (sourceId: string): Promise<SourceDetailOut> =>
+      client.request<SourceDetailOut>(`/v1/admin/sources/${sourceId}`),
+
+    createAdminSource: (payload: SourceCreateIn): Promise<SourceOut> =>
+      client.request<SourceOut>("/v1/admin/sources", {
+        method: "POST",
+        body: payload,
+      }),
+
+    updateAdminSource: (sourceId: string, payload: SourceUpdateIn): Promise<SourceOut> =>
+      client.request<SourceOut>(`/v1/admin/sources/${sourceId}`, {
+        method: "PATCH",
+        body: payload,
+      }),
+
+    triggerAdminSourceRun: (sourceId: string): Promise<SourceRunOut> =>
+      client.request<SourceRunOut>(`/v1/admin/sources/${sourceId}/run`, {
+        method: "POST",
+      }),
+
+    listAdminSourceRuns: (
+      sourceId: string,
+      params: { limit?: number; offset?: number } = {},
+    ): Promise<SourceRunListOut> =>
+      client.request<SourceRunListOut>(`/v1/admin/sources/${sourceId}/runs`, {
+        query: { limit: params.limit, offset: params.offset },
+      }),
+
+    listAdminSubmissions: (params: SubmissionsListParams = {}): Promise<SubmissionListOut> =>
+      client.request<SubmissionListOut>("/v1/admin/ingestion/submissions", {
+        query: {
+          status: params.status || undefined,
+          source_id: params.source_id || undefined,
+          limit: params.limit,
+          offset: params.offset,
+        },
+      }),
+
+    getAdminSubmissionDetail: (submissionId: string): Promise<SubmissionDetailOut> =>
+      client.request<SubmissionDetailOut>(`/v1/admin/ingestion/submissions/${submissionId}`),
+
+    approveAdminSubmission: (
+      submissionId: string,
+      payload: SubmissionApproveIn,
+    ): Promise<SubmissionDetailOut> =>
+      client.request<SubmissionDetailOut>(
+        `/v1/admin/ingestion/submissions/${submissionId}/approve`,
+        {
+          method: "POST",
+          body: payload,
+        },
+      ),
+
+    rejectAdminSubmission: (
+      submissionId: string,
+      payload: SubmissionRejectIn,
+    ): Promise<SubmissionDetailOut> =>
+      client.request<SubmissionDetailOut>(
+        `/v1/admin/ingestion/submissions/${submissionId}/reject`,
+        {
+          method: "POST",
+          body: payload,
+        },
+      ),
+
+    markAdminSubmissionDuplicate: (
+      submissionId: string,
+      payload: SubmissionMarkDuplicateIn,
+    ): Promise<SubmissionDetailOut> =>
+      client.request<SubmissionDetailOut>(
+        `/v1/admin/ingestion/submissions/${submissionId}/mark-duplicate`,
+        {
+          method: "POST",
+          body: payload,
+        },
+      ),
   };
 }
 

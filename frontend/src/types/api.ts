@@ -597,3 +597,195 @@ export interface TrackerSummaryOut {
   recently_updated: ApplicationOut[];
 }
 
+export type SourceType = "rss" | "api" | "html";
+export type ConnectorKey = "rss_generic" | "json_api_generic" | "html_selector";
+export type SubmissionStatus = "pending" | "accepted" | "rejected" | "duplicate";
+
+export interface SourceRunOut {
+  id: string;
+  source_id: string;
+  started_at: string;
+  finished_at: string | null;
+  status: string;
+  items_found: number;
+  items_parsed: number;
+  items_new: number;
+  items_changed: number;
+  items_rejected: number;
+  duplicates_detected: number;
+  retry_count: number;
+  http_status: number | null;
+  error_message: string | null;
+  errors: Array<Record<string, unknown>> | null;
+  created_at: string;
+}
+
+export interface SourceRunListOut {
+  items: SourceRunOut[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+export interface SourceOut {
+  id: string;
+  name: string;
+  base_url: string;
+  source_type: SourceType | string;
+  connector_key: ConnectorKey | string;
+  config: Record<string, unknown>;
+  fetch_interval_minutes: number;
+  rate_limit_per_minute: number;
+  enabled: boolean;
+  robots_checked_at: string | null;
+  terms_reviewed_at: string | null;
+  terms_notes: string | null;
+  default_category_id: string | null;
+  reliability_score: string | null;
+  last_attempted_at: string | null;
+  last_success_at: string | null;
+  last_failure_at: string | null;
+  consecutive_failures: number;
+  etag: string | null;
+  last_modified: string | null;
+  created_at: string;
+  updated_at: string;
+  latest_run: SourceRunOut | null;
+}
+
+export interface SourceDetailOut extends SourceOut {
+  recent_runs: SourceRunOut[];
+}
+
+export interface SourceListOut {
+  items: SourceOut[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+export interface SourceListParams {
+  enabled?: boolean;
+  source_type?: SourceType | "";
+  q?: string;
+  limit?: number;
+  offset?: number;
+}
+
+export interface SourceCreateIn {
+  name: string;
+  base_url: string;
+  source_type: SourceType;
+  connector_key?: ConnectorKey;
+  config?: Record<string, unknown>;
+  fetch_interval_minutes?: number;
+  rate_limit_per_minute?: number;
+  enabled?: boolean;
+  terms_reviewed?: boolean;
+  terms_notes?: string | null;
+  default_category_id?: string | null;
+}
+
+export interface SourceUpdateIn {
+  name?: string;
+  base_url?: string;
+  connector_key?: ConnectorKey;
+  config?: Record<string, unknown>;
+  fetch_interval_minutes?: number;
+  rate_limit_per_minute?: number;
+  enabled?: boolean;
+  terms_reviewed?: boolean;
+  terms_notes?: string | null;
+  default_category_id?: string | null;
+}
+
+export interface ConfidenceReasonItem {
+  factor: string;
+  points: number;
+  text: string;
+}
+
+export interface RawItemSummaryOut {
+  id: string;
+  external_id: string | null;
+  source_url: string;
+  fetched_at: string;
+  content_type: string | null;
+  content_hash: string;
+  opportunity_id: string | null;
+}
+
+export interface ExtractionJobSummaryOut {
+  id: string;
+  status: string;
+  stage: string;
+  extracted: Record<string, unknown> | null;
+  errors: Record<string, unknown> | unknown[] | null;
+  attempts: number;
+  started_at: string | null;
+  finished_at: string | null;
+}
+
+export interface SubmissionOut {
+  id: string;
+  submission_kind: string;
+  source_id: string | null;
+  source_name: string | null;
+  source_run_id: string | null;
+  raw_item_id: string | null;
+  extraction_job_id: string | null;
+  duplicate_candidate_id: string | null;
+  opportunity_id: string | null;
+  url: string;
+  title: string | null;
+  notes: string | null;
+  status: SubmissionStatus;
+  confidence_score: string | null;
+  confidence_reasons: ConfidenceReasonItem[];
+  validation_warnings: string[];
+  validation_errors: string[];
+  reviewed_by: string | null;
+  reviewed_at: string | null;
+  created_at: string;
+  updated_at: string;
+  opportunity: AdminOpportunityOut | null;
+  duplicate_candidate: AdminOpportunityOut | null;
+  extracted: Record<string, unknown> | null;
+}
+
+export interface SubmissionDetailOut extends SubmissionOut {
+  raw_item: RawItemSummaryOut | null;
+  extraction_job: ExtractionJobSummaryOut | null;
+}
+
+export interface SubmissionListOut {
+  items: SubmissionOut[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+export interface SubmissionsListParams {
+  status?: SubmissionStatus | "";
+  source_id?: string;
+  limit?: number;
+  offset?: number;
+}
+
+export interface SubmissionApproveIn {
+  note?: string | null;
+  opportunity_version?: number | null;
+  edits?: OpportunityUpdateIn | null;
+  create_payload?: OpportunityCreateIn | null;
+}
+
+export interface SubmissionRejectIn {
+  reason: string;
+  opportunity_version?: number | null;
+}
+
+export interface SubmissionMarkDuplicateIn {
+  duplicate_of_opportunity_id: string;
+  note?: string | null;
+}
+

@@ -23,6 +23,7 @@ from app.modules.matching.router import router as matching_router
 from app.modules.opportunities.router import router as opportunities_router
 from app.modules.profiles.router import router as profiles_router
 from app.modules.saved.router import router as saved_router
+from app.modules.sources.router import router as sources_router
 from app.modules.users.router import router as users_router
 
 logger = logging.getLogger(__name__)
@@ -98,6 +99,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(saved_router)
     application.include_router(applications_router)
     application.include_router(admin_router)
+    application.include_router(sources_router)
     return application
 
 

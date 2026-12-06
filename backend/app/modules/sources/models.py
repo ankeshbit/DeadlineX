@@ -73,7 +73,15 @@ class OpportunitySource(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         DateTime(timezone=True), nullable=True
     )
     terms_notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    default_category_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("categories.id", ondelete="SET NULL"),
+        nullable=True,
+    )
     reliability_score: Mapped[Decimal | None] = mapped_column(Numeric(4, 3), nullable=True)
+    last_attempted_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     last_success_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_failure_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     consecutive_failures: Mapped[int] = mapped_column(
@@ -105,14 +113,20 @@ class OpportunitySourceRun(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
     __tablename__ = "opportunity_source_runs"
     __table_args__ = (
         CheckConstraint(
-            "status IN "
-            "('running', 'success', 'partial', 'failed', 'skipped_robots', 'rate_limited')",
+            "status IN ('pending', 'running', 'completed', 'success', 'partial', "
+            "'failed', 'skipped_robots', 'rate_limited')",
             name="status_valid",
         ),
         Index(
             "ix_opportunity_source_runs_source_started",
             "source_id",
             text("started_at DESC"),
+        ),
+        Index(
+            "uq_opportunity_source_runs_single_active",
+            "source_id",
+            unique=True,
+            postgresql_where=text("status IN ('pending', 'running')"),
         ),
     )
 
@@ -129,14 +143,27 @@ class OpportunitySourceRun(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
     items_found: Mapped[int] = mapped_column(
         Integer, nullable=False, default=0, server_default=text("0")
     )
+    items_parsed: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default=text("0")
+    )
     items_new: Mapped[int] = mapped_column(
         Integer, nullable=False, default=0, server_default=text("0")
     )
     items_changed: Mapped[int] = mapped_column(
         Integer, nullable=False, default=0, server_default=text("0")
     )
+    items_rejected: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default=text("0")
+    )
+    duplicates_detected: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default=text("0")
+    )
+    retry_count: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default=text("0")
+    )
     http_status: Mapped[int | None] = mapped_column(Integer, nullable=True)
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    errors: Mapped[list[dict[str, Any]] | None] = mapped_column(JSONB, nullable=True)
     task_id: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     source: Mapped[OpportunitySource] = relationship("OpportunitySource", back_populates="runs")

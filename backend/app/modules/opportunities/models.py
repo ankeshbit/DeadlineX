@@ -272,7 +272,7 @@ class OpportunitySkill(CreatedAtMixin, Base):
 
 
 class OpportunitySubmission(UUIDPrimaryKeyMixin, TimestampMixin, Base):
-    """User-submitted opportunity URLs (P1 UI/API; baseline schema table)."""
+    """Submitted or automatically ingested candidate awaiting admin review."""
 
     __tablename__ = "opportunity_submissions"
     __table_args__ = (
@@ -280,6 +280,20 @@ class OpportunitySubmission(UUIDPrimaryKeyMixin, TimestampMixin, Base):
             "status IN ('pending', 'accepted', 'rejected', 'duplicate')",
             name="status_valid",
         ),
+        CheckConstraint(
+            "submission_kind IN ('automated', 'user')",
+            name="submission_kind_valid",
+        ),
+        CheckConstraint(
+            "confidence_score IS NULL OR (confidence_score >= 0 AND confidence_score <= 1)",
+            name="confidence_score_range",
+        ),
+        Index(
+            "ix_opportunity_submissions_status_created",
+            "status",
+            text("created_at DESC"),
+        ),
+        Index("ix_opportunity_submissions_source_id", "source_id"),
     )
 
     submitted_by: Mapped[UUID | None] = mapped_column(
@@ -287,11 +301,49 @@ class OpportunitySubmission(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         ForeignKey("users.id", ondelete="SET NULL"),
         nullable=True,
     )
+    source_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("opportunity_sources.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    source_run_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("opportunity_source_runs.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    raw_item_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("opportunity_raw_items.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    extraction_job_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("extraction_jobs.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    duplicate_candidate_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("opportunities.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    submission_kind: Mapped[str] = mapped_column(
+        Text, nullable=False, default="automated", server_default=text("'automated'")
+    )
     url: Mapped[str] = mapped_column(Text, nullable=False)
     title: Mapped[str | None] = mapped_column(Text, nullable=True)
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
     status: Mapped[str] = mapped_column(
         Text, nullable=False, default="pending", server_default=text("'pending'")
+    )
+    confidence_score: Mapped[Decimal | None] = mapped_column(Numeric(4, 3), nullable=True)
+    confidence_reasons: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb")
+    )
+    validation_warnings: Mapped[list[str]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb")
+    )
+    validation_errors: Mapped[list[str]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb")
     )
     opportunity_id: Mapped[UUID | None] = mapped_column(
         PG_UUID(as_uuid=True),

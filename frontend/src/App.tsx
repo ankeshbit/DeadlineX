@@ -8,7 +8,9 @@ import {
 } from "@/components/auth/RouteGuards";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import { AdminIngestionPage } from "@/pages/AdminIngestionPage";
 import { AdminOpportunitiesPage } from "@/pages/AdminOpportunitiesPage";
+import { AdminSourcesPage } from "@/pages/AdminSourcesPage";
 import { AppHomePage } from "@/pages/AppHomePage";
 import { ApplicationDetailPage } from "@/pages/ApplicationDetailPage";
 import { ForgotPasswordPage } from "@/pages/ForgotPasswordPage";
@@ -76,6 +78,8 @@ export function AppRoutes() {
 
       <Route element={<RequireAdmin />}>
         <Route path="/admin" element={<AdminOpportunitiesPage />} />
+        <Route path="/admin/sources" element={<AdminSourcesPage />} />
+        <Route path="/admin/ingestion" element={<AdminIngestionPage />} />
       </Route>
 
       <Route path="*" element={<NotFoundPage />} />

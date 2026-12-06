@@ -61,6 +61,13 @@ class Settings(BaseSettings):
     email_from: str = "noreply@deadlinex.local"
     resend_api_key: str | None = None
 
+    ingestion_allowed_domains: str = ""
+    ingestion_connect_timeout_seconds: float = Field(default=5.0, ge=0.5, le=60.0)
+    ingestion_read_timeout_seconds: float = Field(default=10.0, ge=0.5, le=120.0)
+    ingestion_max_response_bytes: int = Field(default=2_000_000, ge=10_000, le=10_000_000)
+    ingestion_max_redirects: int = Field(default=3, ge=0, le=5)
+    ingestion_user_agent: str = "DeadlineXBot/0.1 (+https://deadlinex.local)"
+
     @field_validator("database_url", "database_direct_url", "database_url_unpooled", mode="before")
     @classmethod
     def _normalize_db_urls(cls, value: object) -> object:
@@ -94,6 +101,15 @@ class Settings(BaseSettings):
     def cors_origin_list(self) -> list[str]:
         """Parse comma-separated CORS origins into a clean list."""
         return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
+
+    @property
+    def ingestion_allowed_domain_list(self) -> list[str]:
+        """Parse optional comma-separated SSRF domain allowlist into lowercase hosts."""
+        return [
+            host.strip().lower()
+            for host in self.ingestion_allowed_domains.split(",")
+            if host.strip()
+        ]
 
     @property
     def sqlalchemy_psycopg_dsn(self) -> str:

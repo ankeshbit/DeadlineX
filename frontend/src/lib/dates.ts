@@ -51,3 +51,21 @@ export function toIstDateInputValue(deadlineAt: string | null): string {
   const day = parts.find((p) => p.type === "day")?.value;
   return year && month && day ? `${year}-${month}-${day}` : "";
 }
+
+export function formatDateTime(isoString: string | null): string {
+  if (!isoString) {
+    return "—";
+  }
+  const parsed = new Date(isoString);
+  if (Number.isNaN(parsed.getTime())) {
+    return isoString;
+  }
+  return new Intl.DateTimeFormat("en-IN", {
+    timeZone: "Asia/Kolkata",
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  }).format(parsed);
+}

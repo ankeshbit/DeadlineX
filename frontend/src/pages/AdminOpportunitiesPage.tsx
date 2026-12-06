@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, Plus, ShieldCheck, XCircle } from "lucide-react";
 
+import { AdminSubnav } from "@/components/admin/AdminSubnav";
 import { AppShell } from "@/components/common/AppShell";
 import {
   EmptyState,
@@ -283,6 +284,7 @@ export function AdminOpportunitiesPage() {
   return (
     <AppShell>
       <div className="space-y-6">
+        <AdminSubnav />
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h1 className="flex items-center gap-2 text-2xl font-semibold tracking-tight">

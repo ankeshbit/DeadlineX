@@ -86,3 +86,6 @@
 - All AC-1 through AC-25 satisfied.
 - CI green across lint, typecheck, unit, integration, security scans, and Playwright + axe E2E.
 - ≥ 100 verified opportunities seeded/curated; manual 30-item accuracy audit ≥ 98%; deployment runbook and backup/restore verified.
+
+## Progress Notes
+- **P1-09 (Automated Opportunity Ingestion — Implemented on `main`):** Built modular RSS/JSON API/HTML ingestion pipeline, SSRF-safe fetcher (`SafeFetcher`), deterministic extractor/validator/confidence scorer/deduplicator, migration `0004_p1_09_ingestion`, admin `/v1/admin/sources*` and `/v1/admin/ingestion/submissions*` endpoints, and Admin Sources + Ingestion Review UI routes (`/admin/sources`, `/admin/ingestion`). Celery worker offload remains scheduled cleanly for Phase 3 (`P3-01`) reusing `pipeline.run_source_ingestion`.

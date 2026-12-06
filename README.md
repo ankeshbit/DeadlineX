@@ -252,6 +252,31 @@ Students can bookmark opportunities and manage full application progress separat
 
 ---
 
+## Automated Opportunity Ingestion (P1-09)
+
+DeadlineX supports configurable, deterministic discovery of public opportunities from **RSS/Atom**, **JSON API**, and **HTML selector** sources (`migration 0004_p1_09_ingestion`) without LLM calls or auto-publishing:
+
+- **SSRF-Safe Fetcher (`app/ingestion/fetcher.py`):** Validates scheme (`http`/`https`), rejects embedded credentials, resolves DNS fail-closed before connecting, blocks loopback, private, link-local (`169.254.169.254`), CGNAT, reserved, and IPv4-mapped IPv6 ranges, re-validates up to `INGESTION_MAX_REDIRECTS` (`3`) redirects, checks `robots.txt` (24-hour cache), enforces byte caps (`INGESTION_MAX_RESPONSE_BYTES`), and uses conditional `ETag`/`Last-Modified` requests.
+- **Deterministic Pipeline (`app/ingestion/pipeline.py`):** Stages items via `SafeFetcher -> SourceConnector (rss_generic / json_api_generic / html_selector) -> Extractor -> Validator -> Deduplicator -> Confidence Scorer -> Admin Review Queue` (`opportunity_raw_items`, `extraction_jobs`, `opportunity_submissions`, and `opportunities` in `pending_verification` when valid).
+- **Concurrency & Safety:** Protects manual source runs via Redis distributed lock (process-local fallback when Redis is unavailable) backed by a PostgreSQL partial unique index on active `opportunity_source_runs`, redacts secrets (`***REDACTED***`) in API responses, auto-disables sources after 5 consecutive fetch failures, and routes approvals/rejections through `admin_service` + `audit_logs`.
+- **Environment Variables:** `INGESTION_ALLOWED_DOMAINS` (optional comma-separated domain allowlist), `INGESTION_CONNECT_TIMEOUT_SECONDS` (`5`), `INGESTION_READ_TIMEOUT_SECONDS` (`15`), `INGESTION_MAX_RESPONSE_BYTES` (`2000000`), `INGESTION_MAX_REDIRECTS` (`3`), `INGESTION_USER_AGENT` (`DeadlineXBot/0.1 (+https://deadlinex.local)`).
+
+| Method & Path | Auth | Purpose |
+|---|---|---|
+| `GET /v1/admin/sources` | Admin | List configured ingestion sources with latest run summaries (secrets redacted) |
+| `POST /v1/admin/sources` | Admin | Create RSS, API, or HTML source after SSRF & connector config validation |
+| `GET /v1/admin/sources/{source_id}` | Admin | Inspect source configuration (redacted) and recent run history |
+| `PATCH /v1/admin/sources/{source_id}` | Admin | Update config (preserving echoed `***REDACTED***` secrets), terms review, or enable/disable |
+| `POST /v1/admin/sources/{source_id}/run` | Admin | Trigger a lock-protected bounded manual ingestion run |
+| `GET /v1/admin/sources/{source_id}/runs` | Admin | List paginated ingestion run logs for a source |
+| `GET /v1/admin/ingestion/submissions` | Admin | List staged ingestion submissions filtered by status (`pending`, `accepted`, `rejected`, `duplicate`) |
+| `GET /v1/admin/ingestion/submissions/{submission_id}` | Admin | Inspect submission provenance, extraction trace, confidence reasons, and duplicate candidate |
+| `POST /v1/admin/ingestion/submissions/{submission_id}/approve` | Admin | Edit/complete and approve & publish candidate via `admin_service` + `audit_logs` |
+| `POST /v1/admin/ingestion/submissions/{submission_id}/reject` | Admin | Reject staged submission and linked pending opportunity with required reason |
+| `POST /v1/admin/ingestion/submissions/{submission_id}/mark-duplicate` | Admin | Link candidate as duplicate of canonical listing without mutating verified targets |
+
+---
+
 ## Documentation
 
 - [docs/prd.md](docs/prd.md) — Product Requirements Document
