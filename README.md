@@ -302,6 +302,26 @@ DeadlineX provides a personal deadline dashboard, monthly calendar grid, determi
 
 ---
 
+## Background Workers & Automated Scheduling (P3-01)
+
+DeadlineX runs automated periodic workflows via **Celery** (`app/workers/celery_app.py` and `app/workers/tasks.py`) and **Celery Beat** backed by **Redis** (broker) and **PostgreSQL** (persistent task state, locks, and retries; no separate result backend by default):
+
+- **Start Services (Docker Compose):**
+  - `docker compose up -d --build` runs `backend`, `worker` (`deadlinex-worker`), and a single `beat` scheduler (`deadlinex-beat`) alongside `postgres`, `redis`, `firebase-emulator`, and `mailpit`.
+  - Run manually inside `backend/`:
+    - Worker: `celery -A app.workers.celery_app:celery_app worker --loglevel=info -Q notify,default,ingest --concurrency=2`
+    - Beat: `celery -A app.workers.celery_app:celery_app beat --loglevel=info --schedule=/tmp/celerybeat-schedule`
+- **Registered Tasks & Default Beat Intervals (UTC, JSON serialization):**
+  - `deadlinex.ingestion.poll_due_sources` (`ingest`, every `300s`): identifies enabled RSS/API/HTML sources whose `fetch_interval_minutes` elapsed and enqueues `deadlinex.ingestion.ingest_source` per source.
+  - `deadlinex.reminders.fire_due` (`notify`, every `60s`): claims due reminders via `FOR UPDATE SKIP LOCKED` and creates idempotent notifications.
+  - `deadlinex.notifications.dispatch_pending_emails` (`notify`, every `60s`): atomically claims pending/retryable emails before calling `EmailProvider`.
+  - `deadlinex.reminders.expire_due` (`default`, every `900s`): marks past-deadline verified opportunities/applications `expired` and cancels future reminders.
+  - `deadlinex.maintenance.recover_stale_state` (`default`, every `300s`): resets stuck `'sending'` notifications and hung `'running'` ingestion runs safely without deleting history.
+- **Single-Beat Discipline & Recovery:** Only one Celery Beat process should normally run to avoid redundant scheduling ticks; temporary Redis leases (`scheduler:lease:*`) plus PostgreSQL `FOR UPDATE SKIP LOCKED`, `uq_opportunity_source_runs_single_active`, and `dedupe_key` uniqueness protect against overlapping Beat ticks or worker restarts. Inspect logs via `docker compose logs -f worker beat` and run worker tests via `pytest -v tests/test_celery_workers_and_scheduling.py`.
+- **Configuration (`.env.example`):** `CELERY_BROKER_URL`, `CELERY_RESULT_BACKEND`, `CELERY_WORKER_CONCURRENCY`, `CELERY_WORKER_PREFETCH_MULTIPLIER`, `CELERY_TASK_TIME_LIMIT_SECONDS`, `CELERY_TASK_SOFT_TIME_LIMIT_SECONDS`, and `CELERY_BEAT_*_SECONDS`.
+
+---
+
 ## Documentation
 
 - [docs/prd.md](docs/prd.md) — Product Requirements Document

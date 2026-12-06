@@ -77,9 +77,13 @@ services:
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-deadlinex}:${POSTGRES_PASSWORD:-deadlinex_dev_password}@postgres:5432/${POSTGRES_DB:-deadlinex}
       DATABASE_DIRECT_URL: postgresql+psycopg://${POSTGRES_USER:-deadlinex}:${POSTGRES_PASSWORD:-deadlinex_dev_password}@postgres:5432/${POSTGRES_DB:-deadlinex}
       REDIS_URL: redis://redis:6379/0
+      CELERY_BROKER_URL: redis://redis:6379/0
       FIREBASE_PROJECT_ID: ${FIREBASE_PROJECT_ID:-deadlinex-local}
       FIREBASE_AUTH_EMULATOR_HOST: firebase-emulator:9099
       CURSOR_SIGNING_SECRET: ${CURSOR_SIGNING_SECRET:-replace-with-local-dev-cursor-secret}
+      EMAIL_PROVIDER: ${EMAIL_PROVIDER:-smtp}
+      EMAIL_FROM: ${EMAIL_FROM:-noreply@deadlinex.local}
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
       SMTP_HOST: mailpit
       SMTP_PORT: "1025"
     ports:
@@ -107,6 +111,110 @@ services:
       timeout: 5s
       retries: 10
       start_period: 10s
+
+  worker:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: deadlinex-worker
+    restart: unless-stopped
+    command:
+      [
+        "celery",
+        "-A",
+        "app.workers.celery_app:celery_app",
+        "worker",
+        "--loglevel=info",
+        "-Q",
+        "notify,default,ingest",
+        "--concurrency=2",
+      ]
+    environment:
+      APP_NAME: ${APP_NAME:-DeadlineX}
+      APP_ENV: ${APP_ENV:-local}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-deadlinex}:${POSTGRES_PASSWORD:-deadlinex_dev_password}@postgres:5432/${POSTGRES_DB:-deadlinex}
+      DATABASE_DIRECT_URL: postgresql+psycopg://${POSTGRES_USER:-deadlinex}:${POSTGRES_PASSWORD:-deadlinex_dev_password}@postgres:5432/${POSTGRES_DB:-deadlinex}
+      REDIS_URL: redis://redis:6379/0
+      CELERY_BROKER_URL: redis://redis:6379/0
+      CELERY_WORKER_CONCURRENCY: ${CELERY_WORKER_CONCURRENCY:-2}
+      CELERY_WORKER_PREFETCH_MULTIPLIER: ${CELERY_WORKER_PREFETCH_MULTIPLIER:-1}
+      CELERY_TASK_TIME_LIMIT_SECONDS: ${CELERY_TASK_TIME_LIMIT_SECONDS:-300}
+      CELERY_TASK_SOFT_TIME_LIMIT_SECONDS: ${CELERY_TASK_SOFT_TIME_LIMIT_SECONDS:-240}
+      EMAIL_PROVIDER: ${EMAIL_PROVIDER:-smtp}
+      EMAIL_FROM: ${EMAIL_FROM:-noreply@deadlinex.local}
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
+      SMTP_HOST: mailpit
+      SMTP_PORT: "1025"
+    volumes:
+      - ./backend/app:/app/app
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      mailpit:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "celery -A app.workers.celery_app:celery_app inspect ping --timeout=5 | grep -q pong",
+        ]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 15s
+
+  beat:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: deadlinex-beat
+    restart: unless-stopped
+    command:
+      [
+        "celery",
+        "-A",
+        "app.workers.celery_app:celery_app",
+        "beat",
+        "--loglevel=info",
+        "--schedule=/tmp/celerybeat-schedule",
+      ]
+    environment:
+      APP_NAME: ${APP_NAME:-DeadlineX}
+      APP_ENV: ${APP_ENV:-local}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-deadlinex}:${POSTGRES_PASSWORD:-deadlinex_dev_password}@postgres:5432/${POSTGRES_DB:-deadlinex}
+      DATABASE_DIRECT_URL: postgresql+psycopg://${POSTGRES_USER:-deadlinex}:${POSTGRES_PASSWORD:-deadlinex_dev_password}@postgres:5432/${POSTGRES_DB:-deadlinex}
+      REDIS_URL: redis://redis:6379/0
+      CELERY_BROKER_URL: redis://redis:6379/0
+      CELERY_BEAT_INGESTION_POLL_SECONDS: ${CELERY_BEAT_INGESTION_POLL_SECONDS:-300}
+      CELERY_BEAT_DUE_REMINDERS_SECONDS: ${CELERY_BEAT_DUE_REMINDERS_SECONDS:-60}
+      CELERY_BEAT_EMAIL_DELIVERY_SECONDS: ${CELERY_BEAT_EMAIL_DELIVERY_SECONDS:-60}
+      CELERY_BEAT_EXPIRY_SECONDS: ${CELERY_BEAT_EXPIRY_SECONDS:-900}
+      CELERY_BEAT_RECOVERY_SECONDS: ${CELERY_BEAT_RECOVERY_SECONDS:-300}
+    volumes:
+      - ./backend/app:/app/app
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      worker:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import os, pathlib, redis; r = redis.Redis.from_url(os.environ['REDIS_URL']); r.ping(); assert pathlib.Path('/tmp/celerybeat-schedule').exists() or pathlib.Path('/proc/1/cmdline').exists()",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
 
 volumes:
   pgdata:

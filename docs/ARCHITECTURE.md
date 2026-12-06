@@ -83,9 +83,10 @@ Every domain module follows:
 - `confidence.py`: Per-field and weighted overall confidence scoring (`0.6 * min(critical) + 0.4 * mean(all)`).
 - `pipeline.py`: Orchestrates idempotent stages recorded in `opportunity_raw_items` and `extraction_jobs`, routing all discoveries to `pending_verification`.
 
-### Background Workers (`app/workers/` — Phase 2 & 3)
-- Queues: `notify` (highest priority: `dispatch_due_reminders`, `send_email`, `retry_failed_notifications`), `default` (`detect_expired_opportunities`, `match_user`, `match_opportunity`, `schedule_reminders_backfill`, `cleanup_old_data`, `heartbeat`), `ingest` (`schedule_due_sources`, `fetch_source`, `extract_item`, `validate_urls`, `detect_duplicates`, `score_and_route`).
-- Config: `acks_late=True`, `task_reject_on_worker_lost=True`, `worker_prefetch_multiplier=1`, no result backend (state in PostgreSQL).
+### Background Workers (`app/workers/` — P3-01 Implemented)
+- Queues: `notify` (`deadlinex.reminders.fire_due`, `deadlinex.notifications.dispatch_pending_emails`), `default` (`deadlinex.reminders.expire_due`, `deadlinex.maintenance.recover_stale_state`), `ingest` (`deadlinex.ingestion.poll_due_sources`, `deadlinex.ingestion.ingest_source`).
+- Config (`app/workers/celery_app.py`): JSON serialization only (`task_serializer="json"`), UTC timezone, `acks_late=True`, `task_reject_on_worker_lost=True`, configurable concurrency/prefetch/timeouts, optional `CELERY_RESULT_BACKEND` (disabled by default; state lives in PostgreSQL), structured JSON worker logging, and clean SQLAlchemy pool disposal on prefork init/shutdown.
+- Scheduling & Safety (`app/workers/service.py`, `app/workers/tasks.py`): Only one Beat scheduler (`deadlinex-beat` in Docker Compose) should run; Redis `scheduler:lease:*` leases reduce overlapping Beat ticks while Postgres `FOR UPDATE SKIP LOCKED`, `uq_opportunity_source_runs_single_active`, and SHA-256 `dedupe_key` uniqueness prevent duplicate logical work. Bounded jittered retries run for transient infrastructure failures; permanent validation/state errors never retry infinitely.
 
 ---
 

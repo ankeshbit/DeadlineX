@@ -68,6 +68,20 @@ class Settings(BaseSettings):
     ingestion_max_redirects: int = Field(default=3, ge=0, le=5)
     ingestion_user_agent: str = "DeadlineXBot/0.1 (+https://deadlinex.local)"
 
+    celery_broker_url: str | None = None
+    celery_result_backend: str | None = None
+    celery_worker_concurrency: int = Field(default=2, ge=1, le=32)
+    celery_worker_prefetch_multiplier: int = Field(default=1, ge=1, le=16)
+    celery_task_time_limit_seconds: int = Field(default=300, ge=30, le=3600)
+    celery_task_soft_time_limit_seconds: int = Field(default=240, ge=15, le=3540)
+    celery_beat_ingestion_poll_seconds: int = Field(default=300, ge=30, le=86400)
+    celery_beat_due_reminders_seconds: int = Field(default=60, ge=15, le=3600)
+    celery_beat_email_delivery_seconds: int = Field(default=60, ge=15, le=3600)
+    celery_beat_expiry_seconds: int = Field(default=900, ge=60, le=86400)
+    celery_beat_recovery_seconds: int = Field(default=300, ge=60, le=86400)
+    celery_stuck_sending_timeout_seconds: int = Field(default=900, ge=120, le=86400)
+    celery_stuck_run_timeout_seconds: int = Field(default=1200, ge=120, le=86400)
+
     @field_validator("database_url", "database_direct_url", "database_url_unpooled", mode="before")
     @classmethod
     def _normalize_db_urls(cls, value: object) -> object:
@@ -89,6 +103,8 @@ class Settings(BaseSettings):
     @field_validator(
         "firebase_auth_emulator_host",
         "firebase_service_account_base64",
+        "celery_broker_url",
+        "celery_result_backend",
         mode="before",
     )
     @classmethod
@@ -110,6 +126,11 @@ class Settings(BaseSettings):
             for host in self.ingestion_allowed_domains.split(",")
             if host.strip()
         ]
+
+    @property
+    def effective_celery_broker_url(self) -> str:
+        """Return configured Celery broker URL, defaulting cleanly to REDIS_URL."""
+        return self.celery_broker_url or self.redis_url
 
     @property
     def sqlalchemy_psycopg_dsn(self) -> str:
