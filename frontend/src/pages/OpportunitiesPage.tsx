@@ -501,6 +501,16 @@ export function OpportunitiesPage() {
                         </p>
                       )}
 
+                      {opp.verification_status === "reported" && (
+                        <p className="flex items-start gap-1.5 rounded-md border border-warning/30 bg-warning/10 px-2.5 py-1.5 text-xs text-foreground">
+                          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-warning" />
+                          <span>
+                            {opp.reported_warning ??
+                              "Some details on this listing have been reported and are under review. Not yet a confirmed violation."}
+                          </span>
+                        </p>
+                      )}
+
                       {missingProfileWarnings.length > 0 && (
                         <p className="flex flex-wrap items-center gap-1.5 text-xs text-warning">
                           <AlertTriangle className="h-3.5 w-3.5 shrink-0" />

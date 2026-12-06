@@ -329,6 +329,7 @@ export interface OpportunityCardOut {
   work_mode: WorkMode | null;
   eligibility_summary: string | null;
   verification_status: VerificationStatus;
+  reported_warning?: string | null;
   last_verified_at: string | null;
   published_at: string | null;
   skills: OpportunitySkillOut[];
@@ -972,5 +973,140 @@ export interface NotificationListOut {
 
 export interface UnreadCountOut {
   unread_count: number;
+}
+
+export type ReportReason =
+  | "fake_or_scam"
+  | "expired_or_closed"
+  | "incorrect_deadline"
+  | "incorrect_eligibility"
+  | "misleading_information"
+  | "broken_application_link"
+  | "duplicate_opportunity"
+  | "suspicious_organization"
+  | "other";
+
+export type ReportStatus = "open" | "under_review" | "resolved" | "dismissed" | "confirmed";
+
+export type ReportResolution =
+  | "opportunity_corrected"
+  | "opportunity_expired"
+  | "opportunity_rejected"
+  | "opportunity_hidden"
+  | "duplicate_confirmed"
+  | "no_issue_found"
+  | "insufficient_evidence"
+  | "other";
+
+export type ReportSort = "priority" | "newest" | "oldest";
+
+export interface ReportCreateIn {
+  reason: ReportReason;
+  description?: string | null;
+  evidence_url?: string | null;
+}
+
+export interface ReportOut {
+  id: string;
+  opportunity_id: string;
+  opportunity_title: string;
+  opportunity_organization: string;
+  opportunity_status: VerificationStatus;
+  reason: string;
+  description: string | null;
+  evidence_url: string | null;
+  status: ReportStatus;
+  resolution: string | null;
+  created_at: string;
+  updated_at: string;
+  resolved_at: string | null;
+}
+
+export interface ReportListOut {
+  items: ReportOut[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+export interface AdminReportOpportunitySnippetOut {
+  id: string;
+  title: string;
+  organization: string;
+  verification_status: VerificationStatus;
+  deadline_at: string | null;
+  application_url: string;
+  version: number;
+}
+
+export interface AdminReportOut {
+  id: string;
+  opportunity_id: string;
+  reporter_id: string | null;
+  reporter_email: string | null;
+  reason: string;
+  description: string | null;
+  evidence_url: string | null;
+  status: ReportStatus;
+  resolution: string | null;
+  admin_notes: string | null;
+  assigned_admin_id: string | null;
+  resolved_by: string | null;
+  resolved_at: string | null;
+  created_at: string;
+  updated_at: string;
+  distinct_active_reporters: number;
+  opportunity: AdminReportOpportunitySnippetOut;
+}
+
+export interface AdminReportListOut {
+  items: AdminReportOut[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+export interface AdminReportDetailOut extends AdminReportOut {
+  opportunity_detail: AdminOpportunityDetailOut;
+  sibling_active_reports: AdminReportOut[];
+}
+
+export interface AdminReportSummaryOut {
+  open_count: number;
+  under_review_count: number;
+  resolved_count: number;
+  dismissed_count: number;
+  multi_reported_opportunities_count: number;
+  open_scam_count: number;
+}
+
+export interface AdminReportsListParams {
+  status?: ReportStatus | "";
+  reason?: ReportReason | "";
+  q?: string;
+  sort?: ReportSort;
+  date_from?: string;
+  date_to?: string;
+  limit?: number;
+  offset?: number;
+}
+
+export interface AdminReportStatusIn {
+  status: "open" | "under_review";
+  admin_notes?: string | null;
+  assign_to_me?: boolean;
+}
+
+export interface AdminReportResolveIn {
+  resolution: ReportResolution;
+  admin_notes?: string | null;
+  resolve_sibling_reports?: boolean;
+  opportunity_correction?: OpportunityUpdateIn | null;
+}
+
+export interface AdminReportDismissIn {
+  resolution?: "no_issue_found" | "insufficient_evidence" | "other";
+  admin_notes?: string | null;
+  dismiss_sibling_reports?: boolean;
 }
 

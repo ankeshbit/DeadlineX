@@ -38,7 +38,11 @@ from app.modules.matching.schemas import (
     UserMatchesPageOut,
     UserMatchItemOut,
 )
-from app.modules.opportunities.models import Opportunity
+from app.modules.opportunities.models import (
+    ACTIVE_REPORT_STATUSES,
+    SCAM_REPORT_REASONS,
+    Opportunity,
+)
 from app.modules.opportunities.schemas import (
     OpportunityCategoryOut,
     VerificationStatusLiteral,
@@ -250,7 +254,8 @@ def _is_opportunity_active_for_matches(opp: Opportunity, *, now: datetime) -> bo
         return True
     if opp.verification_status == "reported":
         has_open_scam = any(
-            rep.status == "open" and rep.reason == "scam" for rep in (opp.reports or [])
+            rep.status in ACTIVE_REPORT_STATUSES and rep.reason in SCAM_REPORT_REASONS
+            for rep in (opp.reports or [])
         )
         return not has_open_scam
     return False

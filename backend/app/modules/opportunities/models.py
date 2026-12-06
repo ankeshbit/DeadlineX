@@ -17,12 +17,15 @@ from sqlalchemy import (
     Integer,
     Numeric,
     Text,
+    exists,
     func,
+    select,
     text,
 )
 from sqlalchemy.dialects.postgresql import JSONB, TSVECTOR
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.sql.elements import ColumnElement
 
 from app.core.db import Base, CreatedAtMixin, TimestampMixin, UUIDPrimaryKeyMixin
 
@@ -397,12 +400,17 @@ class OpportunityVerification(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
 
 
 class OpportunityReport(UUIDPrimaryKeyMixin, TimestampMixin, Base):
-    """Student-filed reports against published opportunities."""
+    """Student-filed reports and moderation outcomes against opportunities."""
 
     __tablename__ = "opportunity_reports"
     __table_args__ = (
         CheckConstraint(
-            "reason IN ('expired', 'wrong_deadline', 'broken_link', 'scam', 'duplicate', 'other')",
+            "reason IN ("
+            "'fake_or_scam', 'expired_or_closed', 'incorrect_deadline', "
+            "'incorrect_eligibility', 'misleading_information', 'broken_application_link', "
+            "'duplicate_opportunity', 'suspicious_organization', 'other', "
+            "'scam', 'expired', 'wrong_deadline', 'broken_link', 'duplicate'"
+            ")",
             name="reason_valid",
         ),
         CheckConstraint(
@@ -410,16 +418,53 @@ class OpportunityReport(UUIDPrimaryKeyMixin, TimestampMixin, Base):
             name="details_max_len",
         ),
         CheckConstraint(
-            "status IN ('open', 'dismissed', 'confirmed')",
+            "evidence_url IS NULL OR "
+            "(char_length(evidence_url) <= 2048 AND evidence_url ~* '^https?://')",
+            name="evidence_url_http",
+        ),
+        CheckConstraint(
+            "status IN ('open', 'under_review', 'resolved', 'dismissed', 'confirmed')",
             name="status_valid",
         ),
+        CheckConstraint(
+            "resolution IS NULL OR resolution IN ("
+            "'opportunity_corrected', 'opportunity_expired', 'opportunity_rejected', "
+            "'opportunity_hidden', 'duplicate_confirmed', 'no_issue_found', "
+            "'insufficient_evidence', 'other'"
+            ")",
+            name="resolution_valid",
+        ),
+        CheckConstraint(
+            "admin_notes IS NULL OR char_length(admin_notes) <= 2000",
+            name="admin_notes_max_len",
+        ),
         Index(
-            "uq_opportunity_reports_open_unique",
+            "uq_opportunity_reports_active_unique",
             "opportunity_id",
             "reporter_id",
             "reason",
             unique=True,
-            postgresql_where=text("status = 'open' AND reporter_id IS NOT NULL"),
+            postgresql_where=text("status IN ('open', 'under_review') AND reporter_id IS NOT NULL"),
+        ),
+        Index(
+            "ix_opportunity_reports_status_created",
+            "status",
+            text("created_at DESC"),
+        ),
+        Index(
+            "ix_opportunity_reports_opp_status",
+            "opportunity_id",
+            "status",
+        ),
+        Index(
+            "ix_opportunity_reports_reason_status",
+            "reason",
+            "status",
+        ),
+        Index(
+            "ix_opportunity_reports_reporter_created",
+            "reporter_id",
+            text("created_at DESC"),
         ),
     )
 
@@ -435,8 +480,16 @@ class OpportunityReport(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     )
     reason: Mapped[str] = mapped_column(Text, nullable=False)
     details: Mapped[str | None] = mapped_column(Text, nullable=True)
+    evidence_url: Mapped[str | None] = mapped_column(Text, nullable=True)
     status: Mapped[str] = mapped_column(
         Text, nullable=False, default="open", server_default=text("'open'")
+    )
+    resolution: Mapped[str | None] = mapped_column(Text, nullable=True)
+    admin_notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    assigned_admin_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
     )
     resolved_by: Mapped[UUID | None] = mapped_column(
         PG_UUID(as_uuid=True),
@@ -446,3 +499,18 @@ class OpportunityReport(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     opportunity: Mapped[Opportunity] = relationship("Opportunity", back_populates="reports")
+
+
+ACTIVE_REPORT_STATUSES: tuple[str, ...] = ("open", "under_review")
+SCAM_REPORT_REASONS: tuple[str, ...] = ("fake_or_scam", "scam")
+
+
+def active_scam_report_exists_expr() -> ColumnElement[bool]:
+    """Shared SQL predicate hiding any opportunity with an active scam report."""
+    return exists(
+        select(OpportunityReport.id).where(
+            OpportunityReport.opportunity_id == Opportunity.id,
+            OpportunityReport.status.in_(ACTIVE_REPORT_STATUSES),
+            OpportunityReport.reason.in_(SCAM_REPORT_REASONS),
+        )
+    )

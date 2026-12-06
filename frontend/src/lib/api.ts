@@ -4,6 +4,14 @@ import type {
   AdminOpportunityListOut,
   AdminOpportunityListParams,
   AdminOpportunityOut,
+  AdminReportDetailOut,
+  AdminReportDismissIn,
+  AdminReportListOut,
+  AdminReportOut,
+  AdminReportResolveIn,
+  AdminReportsListParams,
+  AdminReportStatusIn,
+  AdminReportSummaryOut,
   ApplicationCreateIn,
   ApplicationDetailOut,
   ApplicationPageOut,
@@ -34,6 +42,9 @@ import type {
   ReminderPreferencesPatch,
   ReminderReconcileSummaryOut,
   ReminderStatus,
+  ReportCreateIn,
+  ReportListOut,
+  ReportOut,
   SavedOpportunitiesListParams,
   SavedOpportunityPageOut,
   SavedStatusOut,
@@ -89,6 +100,10 @@ export const queryKeys = {
   adminSourceRuns: (id: string) => ["adminSourceRuns", id] as const,
   adminSubmissions: (params: SubmissionsListParams = {}) => ["adminSubmissions", params] as const,
   adminSubmissionDetail: (id: string) => ["adminSubmissionDetail", id] as const,
+  myReports: ["myReports"] as const,
+  adminReportsSummary: ["adminReportsSummary"] as const,
+  adminReports: (params: AdminReportsListParams = {}) => ["adminReports", params] as const,
+  adminReportDetail: (id: string) => ["adminReportDetail", id] as const,
   deadlines: (params: Record<string, unknown> = {}) => ["deadlines", params] as const,
   upcomingDeadlines: (days = 30) => ["upcomingDeadlines", days] as const,
   calendar: (month: string, category?: string[]) => ["calendar", month, category ?? []] as const,
@@ -487,6 +502,68 @@ export function createDeadlineXApi(client: ApiClient) {
     markAllNotificationsRead: (): Promise<UnreadCountOut> =>
       client.request<UnreadCountOut>("/v1/me/notifications/read-all", {
         method: "POST",
+      }),
+
+    submitOpportunityReport: (opportunityId: string, payload: ReportCreateIn): Promise<ReportOut> =>
+      client.request<ReportOut>(`/v1/opportunities/${opportunityId}/reports`, {
+        method: "POST",
+        body: payload,
+      }),
+
+    listMyReports: (params: { status?: string; limit?: number; offset?: number } = {}): Promise<ReportListOut> =>
+      client.request<ReportListOut>("/v1/me/reports", {
+        query: {
+          status: params.status || undefined,
+          limit: params.limit,
+          offset: params.offset,
+        },
+      }),
+
+    getAdminReportsSummary: (): Promise<AdminReportSummaryOut> =>
+      client.request<AdminReportSummaryOut>("/v1/admin/reports/summary"),
+
+    listAdminReports: (params: AdminReportsListParams = {}): Promise<AdminReportListOut> =>
+      client.request<AdminReportListOut>("/v1/admin/reports", {
+        query: {
+          status: params.status || undefined,
+          reason: params.reason || undefined,
+          q: params.q || undefined,
+          sort: params.sort,
+          date_from: params.date_from || undefined,
+          date_to: params.date_to || undefined,
+          limit: params.limit,
+          offset: params.offset,
+        },
+      }),
+
+    getAdminReportDetail: (reportId: string): Promise<AdminReportDetailOut> =>
+      client.request<AdminReportDetailOut>(`/v1/admin/reports/${reportId}`),
+
+    patchAdminReportStatus: (
+      reportId: string,
+      payload: AdminReportStatusIn,
+    ): Promise<AdminReportOut> =>
+      client.request<AdminReportOut>(`/v1/admin/reports/${reportId}/status`, {
+        method: "PATCH",
+        body: payload,
+      }),
+
+    resolveAdminReport: (
+      reportId: string,
+      payload: AdminReportResolveIn,
+    ): Promise<AdminReportDetailOut> =>
+      client.request<AdminReportDetailOut>(`/v1/admin/reports/${reportId}/resolve`, {
+        method: "POST",
+        body: payload,
+      }),
+
+    dismissAdminReport: (
+      reportId: string,
+      payload: AdminReportDismissIn,
+    ): Promise<AdminReportDetailOut> =>
+      client.request<AdminReportDetailOut>(`/v1/admin/reports/${reportId}/dismiss`, {
+        method: "POST",
+        body: payload,
       }),
   };
 }

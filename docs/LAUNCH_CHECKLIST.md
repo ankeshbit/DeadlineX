@@ -40,7 +40,7 @@
 - [x] **Calendar and reminders** — *Implemented & Tested (Local / CI):* `DEC-004` IST date-only + user-timezone scheduling, custom reminders, month/day calendar grid, automated Beat firing.
 - [x] **Email notifications** — *Implemented & Tested (Local / CI):* Atomic `FOR UPDATE SKIP LOCKED` claims, verified-email gate (`DEC-001`), bounded retries (`1m -> 5m -> 30m -> 3h`), Mailpit verified locally / Resend in prod.
 - [x] **Admin opportunity verification** — *Implemented & Tested (Local / CI):* Admin create/edit/approve/reject + ingestion source CRUD + candidate review queue.
-- [ ] **Reporting and moderation** — *Deferred (Phase 4 — `P4-01`):* `opportunity_reports` table and scam/report hiding filters exist; student `POST /v1/opportunities/{id}/report` and admin moderation/merge UIs await `P4-01`.
+- [x] **Reporting and moderation** — *Implemented & Tested (Local / CI — `P4-01`):* Verified student reporting (`POST /v1/opportunities/{id}/reports`, `GET /v1/me/reports`), `10/day` rate limiting, `DEC-003`/`DEC-015` immediate scam hiding & `>= 2` reporter warning state, admin `/admin/reports` queue, inline opportunity correction, confirmation-gated scam hide/dismissal, audit logging, and in-app reporter resolution notices. Duplicate merge UI remains deferred.
 
 ## Operations
 - [x] **Structured logs** — *Implemented & Tested (Local / CI):* JSON logs with validated `X-Request-ID` correlation across FastAPI and Celery workers, free of secrets/email bodies.

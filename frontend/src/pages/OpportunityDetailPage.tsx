@@ -9,6 +9,7 @@ import {
   CheckCircle2,
   ClipboardPlus,
   ExternalLink,
+  Flag,
   HelpCircle,
   MapPin,
   XCircle,
@@ -20,6 +21,7 @@ import { APPLICATION_STATUS_OPTIONS } from "@/components/applications/statusMeta
 import { AppShell } from "@/components/common/AppShell";
 import { ErrorState, FormSectionSkeleton } from "@/components/common/StateViews";
 import { EligibilityBadge } from "@/components/opportunities/EligibilityBadge";
+import { ReportOpportunityDialog } from "@/components/opportunities/ReportOpportunityDialog";
 import { VerificationBadge } from "@/components/opportunities/VerificationBadge";
 import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -51,6 +53,7 @@ export function OpportunityDetailPage() {
   const [trackAppUrl, setTrackAppUrl] = useState("");
   const [trackNotes, setTrackNotes] = useState("");
   const [trackError, setTrackError] = useState<string | null>(null);
+  const [reportDialogOpen, setReportDialogOpen] = useState(false);
 
   const detailQuery = useQuery({
     queryKey: queryKeys.opportunityDetail(id),
@@ -184,6 +187,13 @@ export function OpportunityDetailPage() {
         {opp.is_expired && (
           <Alert variant="warning">
             This opportunity deadline has passed and it is no longer shown in active feeds.
+          </Alert>
+        )}
+
+        {opp.verification_status === "reported" && (
+          <Alert variant="warning">
+            {opp.reported_warning ??
+              "Some details on this listing have been reported by users and are under admin review. This report is not yet a confirmed violation."}
           </Alert>
         )}
 
@@ -341,6 +351,18 @@ export function OpportunityDetailPage() {
               >
                 Official source link
               </a>
+
+              {isAuthenticated && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setReportDialogOpen(true)}
+                >
+                  <Flag className="h-3.5 w-3.5" />
+                  Report issue
+                </Button>
+              )}
             </div>
 
             {isAuthenticated && trackFormOpen && !opp.my_application_id && (
@@ -615,6 +637,26 @@ export function OpportunityDetailPage() {
           </Card>
         )}
       </div>
+      <ReportOpportunityDialog
+        open={reportDialogOpen}
+        opportunityTitle={opp.title}
+        emailVerified={Boolean(account?.email_verified)}
+        onClose={() => setReportDialogOpen(false)}
+        onSubmit={async (payload) => {
+          const created = await api.submitOpportunityReport(id, payload);
+          await Promise.all([
+            queryClient.invalidateQueries({ queryKey: queryKeys.opportunityDetail(id) }),
+            queryClient.invalidateQueries({ queryKey: ["opportunities"] }),
+            queryClient.invalidateQueries({ queryKey: queryKeys.myReports }),
+          ]);
+          notify({
+            title: "Report submitted",
+            description: "Thanks for helping keep listings accurate.",
+            variant: "success",
+          });
+          return created;
+        }}
+      />
     </AppShell>
   );
 }

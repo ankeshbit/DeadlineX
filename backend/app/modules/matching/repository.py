@@ -7,7 +7,7 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import Select, and_, case, delete, exists, or_, select
+from sqlalchemy import Select, and_, case, delete, or_, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session, selectinload
 from sqlalchemy.sql.elements import ColumnElement
@@ -15,7 +15,11 @@ from sqlalchemy.sql.elements import ColumnElement
 from app.modules.catalog.models import Category
 from app.modules.matching.models import UserOpportunityMatch
 from app.modules.matching.rules import ELIGIBILITY_RANK
-from app.modules.opportunities.models import Opportunity, OpportunityReport, OpportunitySkill
+from app.modules.opportunities.models import (
+    Opportunity,
+    OpportunitySkill,
+    active_scam_report_exists_expr,
+)
 from app.modules.profiles.models import UserProfile, UserSkill
 from app.modules.users.models import User
 
@@ -32,16 +36,6 @@ class UserMatchesQuery:
     cursor_data: dict[str, Any] | None
 
 
-def _open_scam_report_exists() -> ColumnElement[bool]:
-    return exists(
-        select(OpportunityReport.id).where(
-            OpportunityReport.opportunity_id == Opportunity.id,
-            OpportunityReport.status == "open",
-            OpportunityReport.reason == "scam",
-        )
-    )
-
-
 def active_matchable_opportunity_filter(now: datetime) -> ColumnElement[bool]:
     """Match active public opportunities (excludes pending, rejected, archived, scam, expired)."""
     return and_(
@@ -51,7 +45,7 @@ def active_matchable_opportunity_filter(now: datetime) -> ColumnElement[bool]:
             Opportunity.verification_status == "verified",
             and_(
                 Opportunity.verification_status == "reported",
-                ~_open_scam_report_exists(),
+                ~active_scam_report_exists_expr(),
             ),
         ),
     )
@@ -65,7 +59,7 @@ def detail_matchable_opportunity_filter() -> ColumnElement[bool]:
             Opportunity.verification_status.in_(("verified", "expired")),
             and_(
                 Opportunity.verification_status == "reported",
-                ~_open_scam_report_exists(),
+                ~active_scam_report_exists_expr(),
             ),
         ),
     )

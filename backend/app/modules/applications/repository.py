@@ -7,7 +7,7 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import Select, and_, delete, exists, func, or_, select
+from sqlalchemy import Select, and_, delete, func, or_, select
 from sqlalchemy.orm import Session, selectinload
 from sqlalchemy.sql.elements import ColumnElement
 
@@ -15,7 +15,10 @@ from app.modules.applications.models import Application, ApplicationStatusHistor
 from app.modules.applications.schemas import ACTIVE_APPLICATION_STATUS_VALUES
 from app.modules.catalog.models import Category
 from app.modules.matching.models import UserOpportunityMatch
-from app.modules.opportunities.models import Opportunity, OpportunityReport
+from app.modules.opportunities.models import (
+    Opportunity,
+    active_scam_report_exists_expr,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -31,16 +34,6 @@ class ApplicationListQuery:
     cursor_data: dict[str, Any] | None
 
 
-def _open_scam_report_exists() -> ColumnElement[bool]:
-    return exists(
-        select(OpportunityReport.id).where(
-            OpportunityReport.opportunity_id == Opportunity.id,
-            OpportunityReport.status == "open",
-            OpportunityReport.reason == "scam",
-        )
-    )
-
-
 def active_trackable_opportunity_filter(now: datetime) -> ColumnElement[bool]:
     """Allow creating tracker records only for active public opportunities."""
     return and_(
@@ -50,7 +43,7 @@ def active_trackable_opportunity_filter(now: datetime) -> ColumnElement[bool]:
             Opportunity.verification_status == "verified",
             and_(
                 Opportunity.verification_status == "reported",
-                ~_open_scam_report_exists(),
+                ~active_scam_report_exists_expr(),
             ),
         ),
     )

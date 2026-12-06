@@ -146,6 +146,13 @@ def build_opportunity_card_out(
         work_mode=cast(WorkModeLiteral | None, opp.work_mode),
         eligibility_summary=opp.eligibility_text,
         verification_status=cast(VerificationStatusLiteral, opp.verification_status),
+        reported_warning=(
+            "Some details on this listing have been reported by students "
+            "and are under admin review. "
+            "This report is not yet a confirmed violation."
+            if opp.verification_status == "reported"
+            else None
+        ),
         last_verified_at=opp.last_checked_at or opp.published_at,
         published_at=opp.published_at,
         skills=serialize_opportunity_skills(opp),

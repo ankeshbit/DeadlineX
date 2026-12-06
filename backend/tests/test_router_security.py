@@ -156,6 +156,15 @@ def test_route_security_assignments_match_architecture() -> None:
     assert require_admin in route_deps[("PATCH", "/v1/admin/opportunities/{opportunity_id}")]
     assert require_admin in route_deps[("POST", "/v1/admin/opportunities/{opportunity_id}/approve")]
     assert require_admin in route_deps[("POST", "/v1/admin/opportunities/{opportunity_id}/reject")]
+    assert require_verified in route_deps[("POST", "/v1/opportunities/{opportunity_id}/reports")]
+    assert require_verified in route_deps[("POST", "/v1/opportunities/{opportunity_id}/report")]
+    assert get_current_user in route_deps[("GET", "/v1/me/reports")]
+    assert require_admin in route_deps[("GET", "/v1/admin/reports/summary")]
+    assert require_admin in route_deps[("GET", "/v1/admin/reports")]
+    assert require_admin in route_deps[("GET", "/v1/admin/reports/{report_id}")]
+    assert require_admin in route_deps[("PATCH", "/v1/admin/reports/{report_id}/status")]
+    assert require_admin in route_deps[("POST", "/v1/admin/reports/{report_id}/resolve")]
+    assert require_admin in route_deps[("POST", "/v1/admin/reports/{report_id}/dismiss")]
 
 
 def test_require_firebase_claims_cannot_be_used_on_arbitrary_routes() -> None:

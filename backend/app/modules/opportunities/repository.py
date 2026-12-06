@@ -18,9 +18,9 @@ from app.modules.matching.models import UserOpportunityMatch
 from app.modules.matching.rules import ELIGIBILITY_RANK
 from app.modules.opportunities.models import (
     Opportunity,
-    OpportunityReport,
     OpportunitySkill,
     OpportunityVerification,
+    active_scam_report_exists_expr,
 )
 
 
@@ -50,16 +50,6 @@ def _escape_like(term: str) -> str:
     return term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
-def _open_scam_report_exists() -> ColumnElement[bool]:
-    return exists(
-        select(OpportunityReport.id).where(
-            OpportunityReport.opportunity_id == Opportunity.id,
-            OpportunityReport.status == "open",
-            OpportunityReport.reason == "scam",
-        )
-    )
-
-
 def _public_feed_visibility_filter(now: datetime) -> ColumnElement[bool]:
     return and_(
         Opportunity.archived_at.is_(None),
@@ -68,7 +58,7 @@ def _public_feed_visibility_filter(now: datetime) -> ColumnElement[bool]:
             Opportunity.verification_status == "verified",
             and_(
                 Opportunity.verification_status == "reported",
-                ~_open_scam_report_exists(),
+                ~active_scam_report_exists_expr(),
             ),
         ),
     )
@@ -81,7 +71,7 @@ def _public_detail_visibility_filter() -> ColumnElement[bool]:
             Opportunity.verification_status.in_(("verified", "expired")),
             and_(
                 Opportunity.verification_status == "reported",
-                ~_open_scam_report_exists(),
+                ~active_scam_report_exists_expr(),
             ),
         ),
     )

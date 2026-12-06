@@ -1,10 +1,11 @@
-import { Database, Inbox, ShieldCheck } from "lucide-react";
+import { Database, Inbox, ShieldAlert, ShieldCheck } from "lucide-react";
 import { NavLink } from "react-router-dom";
 
 import { cn } from "@/lib/utils";
 
 const ADMIN_TABS = [
   { to: "/admin", label: "Opportunities Queue", icon: ShieldCheck, end: true },
+  { to: "/admin/reports", label: "Reports Queue", icon: ShieldAlert, end: false },
   { to: "/admin/sources", label: "Ingestion Sources", icon: Database, end: false },
   { to: "/admin/ingestion", label: "Review Submissions", icon: Inbox, end: false },
 ] as const;

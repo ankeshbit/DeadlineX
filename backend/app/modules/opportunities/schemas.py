@@ -151,6 +151,7 @@ class OpportunityCardOut(BaseModel):
     work_mode: WorkModeLiteral | None
     eligibility_summary: str | None
     verification_status: VerificationStatusLiteral
+    reported_warning: str | None = None
     last_verified_at: datetime | None
     published_at: datetime | None
     skills: list[OpportunitySkillOut]

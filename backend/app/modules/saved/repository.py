@@ -7,14 +7,18 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import Select, and_, delete, exists, func, or_, select
+from sqlalchemy import Select, and_, delete, func, or_, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session, selectinload
 from sqlalchemy.sql.elements import ColumnElement
 
 from app.modules.catalog.models import Category
 from app.modules.matching.models import UserOpportunityMatch
-from app.modules.opportunities.models import Opportunity, OpportunityReport, OpportunitySkill
+from app.modules.opportunities.models import (
+    Opportunity,
+    OpportunitySkill,
+    active_scam_report_exists_expr,
+)
 from app.modules.saved.models import SavedOpportunity
 
 
@@ -33,16 +37,6 @@ class SavedFeedQuery:
     cursor_data: dict[str, Any] | None
 
 
-def _open_scam_report_exists() -> ColumnElement[bool]:
-    return exists(
-        select(OpportunityReport.id).where(
-            OpportunityReport.opportunity_id == Opportunity.id,
-            OpportunityReport.status == "open",
-            OpportunityReport.reason == "scam",
-        )
-    )
-
-
 def active_saveable_opportunity_filter(now: datetime) -> ColumnElement[bool]:
     """Allow bookmarking only active, verified/non-scam reported, non-archived, unexpired items."""
     return and_(
@@ -52,7 +46,7 @@ def active_saveable_opportunity_filter(now: datetime) -> ColumnElement[bool]:
             Opportunity.verification_status == "verified",
             and_(
                 Opportunity.verification_status == "reported",
-                ~_open_scam_report_exists(),
+                ~active_scam_report_exists_expr(),
             ),
         ),
     )
@@ -66,7 +60,7 @@ def saved_list_visibility_filter() -> ColumnElement[bool]:
             Opportunity.verification_status.in_(("verified", "expired")),
             and_(
                 Opportunity.verification_status == "reported",
-                ~_open_scam_report_exists(),
+                ~active_scam_report_exists_expr(),
             ),
         ),
     )
