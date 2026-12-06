@@ -277,6 +277,31 @@ DeadlineX supports configurable, deterministic discovery of public opportunities
 
 ---
 
+## Calendar, Deadlines & Reminders (P1-10)
+
+DeadlineX provides a personal deadline dashboard, monthly calendar grid, deterministic reminder scheduling, and transactional notification delivery (`migration 0005_p1_10_reminders_preferences`):
+
+- **DEC-004 Deadline Semantics:** Date-only deadlines (`deadline_has_time = false`) stay pinned to their canonical `Asia/Kolkata` calendar date (`23:59:59 IST` EOD) across all timezones and fire whole-day reminders (`7d`, `3d`, `1d`, `0d`) at **`09:00` in the user's local timezone**. Exact-time deadlines (`deadline_has_time = true`) compare and fire relative to UTC, with a **`deadline_at - 2h` fallback** when a day-of `09:00` local reminder would occur after the deadline.
+- **Reminder Lifecycle & Deduplication:** `reminders` stores `scheduled`, `fired`, `cancelled`, and `skipped` rows with provenance (`source_type`, `schedule_reason`, `cancel_reason`, `cancelled_at`, `fired_at`), SHA-256 `dedupe_key` uniqueness, and active partial uniqueness `uq_reminders_active_default_user_opp_offset`. Saving or tracking schedules reminders automatically without duplicates; terminal applications (`rejected`, `expired`, `selected`), expired/rejected/archived listings, and explicit user cancellations suppress future reminders while preserving delivery history. Admin deadline edits reschedule future reminders atomically and emit one `deadline_changed` alert per affected active user.
+- **Delivery & Retries (DEC-005):** `fire_due_reminders` claims due triggers via `FOR UPDATE SKIP LOCKED`, creates idempotent `in_app` (`sent`) and `email` (`pending`, or `skipped` when unverified) notifications, and `dispatch_pending_email_notifications` atomically claims due emails before calling `EmailProvider` (`smtp` / Mailpit, `resend`, or `console`). Failed transient deliveries retry with exponential backoff (`1m -> 5m -> 30m -> 3h`, capped at `5` attempts); permanent 4xx errors halt retries; hourly quota breaches defer cleanly as `skipped_quota`.
+- **Local Email Testing:** Start Docker Compose (`mailpit` listens on SMTP port `1025`, web UI on `http://localhost:8025`) with `EMAIL_PROVIDER=smtp` (`SMTP_HOST=localhost`, `SMTP_PORT=1025`). Automated tests run cleanly against mocked `EmailProvider` instances.
+
+| Method & Path | Auth | Purpose |
+|---|---|---|
+| `GET /v1/me/deadlines` | User | Nearest-first deadlines across saved and tracked opportunities with category, status, source, and text filters |
+| `GET /v1/me/deadlines/upcoming` | User | Dashboard upcoming deadline rollup (due today, 7d, total, scheduled reminders) |
+| `GET /v1/me/calendar` | User | Month/date-grouped calendar (`YYYY-MM`) preserving DEC-004 date-only IST dates |
+| `GET /v1/me/reminders` | User | Filterable scheduled/fired/cancelled/skipped reminders with channel delivery status |
+| `POST /v1/me/reminders` | User | Create custom reminder (`offset_minutes` or tz-aware `fire_at`) for an active opportunity |
+| `GET/PATCH /v1/me/reminders/preferences` | User | Read/update global, email/in-app, saved/tracked toggles, offsets, and timezone (reconciles schedules) |
+| `POST /v1/me/reminders/{reminder_id}/cancel` | User | Cancel an owned `scheduled` reminder cleanly (`404` cross-user, `409` if already fired) |
+| `POST /v1/me/reminders/reconcile` | User | Reconcile all saved/tracked reminder schedules for the authenticated user |
+| `GET /v1/me/notifications` | User | Paginated owned notifications (`unread_only`, `channel`) + `unread_count` |
+| `GET /v1/me/notifications/unread-count` | User | Unread in-app notification count |
+| `POST /v1/me/notifications/{id}/read` & `/read-all` | User | Mark one or all owned in-app notifications read |
+
+---
+
 ## Documentation
 
 - [docs/prd.md](docs/prd.md) — Product Requirements Document

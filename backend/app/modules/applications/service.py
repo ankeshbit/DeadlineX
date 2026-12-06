@@ -40,6 +40,7 @@ from app.modules.opportunities.schemas import (
     VerificationStatusLiteral,
     WorkModeLiteral,
 )
+from app.modules.reminders import service as reminders_service
 
 _VALID_STATUSES = frozenset(APPLICATION_STATUS_VALUES)
 _AUTO_APPLIED_AT_STATUSES = frozenset({"applied", "shortlisted", "interviewing", "selected"})
@@ -122,6 +123,14 @@ def create_application(
             transition_note=payload.transition_note,
             now=now,
         )
+        db.flush()
+        reminders_service.reconcile_user_opportunity_reminders(
+            db,
+            user_id=user_id,
+            opportunity_id=payload.opportunity_id,
+            reason=f"Application created ({payload.status})",
+            now=now,
+        )
         db.commit()
     except IntegrityError as exc:
         db.rollback()
@@ -193,10 +202,12 @@ def update_application(
     fields_set = payload.model_fields_set
     mutated = False
 
+    status_changed = False
     old_status = app_row.status
     if "status" in fields_set and payload.status is not None and payload.status != old_status:
         new_status = payload.status
         app_row.status = new_status
+        status_changed = True
         mutated = True
         if new_status in _AUTO_APPLIED_AT_STATUSES and "applied_at" not in fields_set:
             if app_row.applied_at is None:
@@ -225,6 +236,15 @@ def update_application(
 
     if mutated:
         app_row.updated_at = now
+        db.flush()
+        if status_changed:
+            reminders_service.reconcile_user_opportunity_reminders(
+                db,
+                user_id=user_id,
+                opportunity_id=app_row.opportunity_id,
+                reason=f"Application status changed to {app_row.status}",
+                now=now,
+            )
         db.commit()
     else:
         db.rollback()
@@ -239,12 +259,29 @@ def delete_application(
     application_id: UUID,
 ) -> None:
     """Delete an owned application (cascades status history via schema FK)."""
+    existing = repository.get_owned_application_with_details(
+        db,
+        user_id=user_id,
+        application_id=application_id,
+        for_update=True,
+    )
+    if existing is None:
+        db.rollback()
+        raise NotFoundError("Application not found")
+    opp_id = existing[0].opportunity_id
     deleted = repository.delete_owned_application(
         db, user_id=user_id, application_id=application_id
     )
     if not deleted:
         db.rollback()
         raise NotFoundError("Application not found")
+    db.flush()
+    reminders_service.reconcile_user_opportunity_reminders(
+        db,
+        user_id=user_id,
+        opportunity_id=opp_id,
+        reason="Application deleted",
+    )
     db.commit()
 
 

@@ -298,6 +298,9 @@ class SettingsOut(BaseModel):
 
     timezone: str
     reminder_defaults: list[int]
+    reminders_enabled: bool = True
+    remind_saved_opportunities: bool = True
+    remind_tracked_applications: bool = True
     email_digest_day: int | None
     notification_preferences: list[NotificationPreferenceItem]
 
@@ -309,6 +312,9 @@ class SettingsPatch(BaseModel):
 
     timezone: str | None = None
     reminder_defaults: list[int] | None = None
+    reminders_enabled: bool | None = None
+    remind_saved_opportunities: bool | None = None
+    remind_tracked_applications: bool | None = None
     email_digest_day: int | None = None
     notification_preferences: list[NotificationPreferenceItem] | None = None
 

@@ -33,6 +33,7 @@ from app.modules.opportunities.schemas import (
     OpportunityApproveIn,
     OpportunityRejectIn,
 )
+from app.modules.reminders import service as reminders_service
 from app.modules.sources import repository
 from app.modules.sources.models import OpportunitySource, OpportunitySourceRun
 from app.modules.sources.schemas import (
@@ -773,6 +774,11 @@ def reject_submission(
                     user_agent=user_agent,
                 )
                 matching_service.remove_matches_for_opportunity(db, opportunity_id=rejected_opp.id)
+                reminders_service.cancel_reminders_for_opportunity(
+                    db,
+                    opportunity_id=rejected_opp.id,
+                    reason=f"Submission rejected: {reject_details['reason']}",
+                )
 
         sub.status = "rejected"
         sub.notes = payload.reason
@@ -861,6 +867,11 @@ def mark_submission_duplicate(
                     reason=payload.note or f"Marked duplicate of {target.id}",
                 )
                 matching_service.remove_matches_for_opportunity(db, opportunity_id=candidate.id)
+                reminders_service.cancel_reminders_for_opportunity(
+                    db,
+                    opportunity_id=candidate.id,
+                    reason=f"Marked duplicate of {target.id}",
+                )
 
         sub.status = "duplicate"
         sub.duplicate_candidate_id = target.id

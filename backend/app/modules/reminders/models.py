@@ -24,6 +24,10 @@ class Reminder(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __table_args__ = (
         CheckConstraint("kind IN ('default', 'custom')", name="kind_valid"),
         CheckConstraint(
+            "source_type IN ('auto', 'saved', 'application', 'custom')",
+            name="source_type_valid",
+        ),
+        CheckConstraint(
             "status IN ('scheduled', 'fired', 'cancelled', 'skipped')",
             name="status_valid",
         ),
@@ -33,13 +37,25 @@ class Reminder(UUIDPrimaryKeyMixin, TimestampMixin, Base):
             postgresql_where=text("status = 'scheduled'"),
         ),
         Index(
-            "uq_reminders_default_user_opp_offset",
+            "ix_reminders_user_fire_at",
+            "user_id",
+            "fire_at",
+        ),
+        Index(
+            "ix_reminders_opportunity_status",
+            "opportunity_id",
+            "status",
+        ),
+        Index(
+            "uq_reminders_active_default_user_opp_offset",
             "user_id",
             "opportunity_id",
             "kind",
             "offset_minutes",
             unique=True,
-            postgresql_where=text("kind = 'default' AND offset_minutes IS NOT NULL"),
+            postgresql_where=text(
+                "kind = 'default' AND offset_minutes IS NOT NULL AND status = 'scheduled'"
+            ),
         ),
     )
 
@@ -54,12 +70,19 @@ class Reminder(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         nullable=False,
     )
     kind: Mapped[str] = mapped_column(Text, nullable=False)
+    source_type: Mapped[str] = mapped_column(
+        Text, nullable=False, default="auto", server_default=text("'auto'")
+    )
     offset_minutes: Mapped[int | None] = mapped_column(Integer, nullable=True)
     deadline_snapshot: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     fire_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     status: Mapped[str] = mapped_column(
         Text, nullable=False, default="scheduled", server_default=text("'scheduled'")
     )
+    schedule_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    cancel_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    fired_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     dedupe_key: Mapped[str] = mapped_column(Text, nullable=False, unique=True)
 
     user: Mapped[User] = relationship("User", back_populates="reminders")

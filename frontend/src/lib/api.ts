@@ -10,11 +10,15 @@ import type {
   ApplicationsListParams,
   ApplicationUpdateIn,
   AuthSyncOut,
+  CalendarResponseOut,
   CategoryListOut,
+  DeadlineListOut,
   FilterMetaOut,
   MatchRefreshOut,
   MatchResultOut,
   MeOut,
+  NotificationListOut,
+  NotificationOut,
   OnboardingStatusOut,
   OpportunityCreateIn,
   OpportunityDetailOut,
@@ -23,6 +27,13 @@ import type {
   OpportunityUpdateIn,
   ProfileOut,
   ProfilePatch,
+  ReminderCreateIn,
+  ReminderListOut,
+  ReminderOut,
+  ReminderPreferencesOut,
+  ReminderPreferencesPatch,
+  ReminderReconcileSummaryOut,
+  ReminderStatus,
   SavedOpportunitiesListParams,
   SavedOpportunityPageOut,
   SavedStatusOut,
@@ -44,6 +55,8 @@ import type {
   SubmissionRejectIn,
   SubmissionsListParams,
   TrackerSummaryOut,
+  UnreadCountOut,
+  UpcomingDeadlinesSummaryOut,
   UserMatchesListParams,
   UserMatchesPageOut,
   UserSkillsOut,
@@ -76,6 +89,14 @@ export const queryKeys = {
   adminSourceRuns: (id: string) => ["adminSourceRuns", id] as const,
   adminSubmissions: (params: SubmissionsListParams = {}) => ["adminSubmissions", params] as const,
   adminSubmissionDetail: (id: string) => ["adminSubmissionDetail", id] as const,
+  deadlines: (params: Record<string, unknown> = {}) => ["deadlines", params] as const,
+  upcomingDeadlines: (days = 30) => ["upcomingDeadlines", days] as const,
+  calendar: (month: string, category?: string[]) => ["calendar", month, category ?? []] as const,
+  reminders: (params: { status?: ReminderStatus | "" } = {}) => ["reminders", params] as const,
+  reminderPreferences: ["reminderPreferences"] as const,
+  notifications: (params: { unread_only?: boolean; channel?: string; limit?: number } = {}) =>
+    ["notifications", params] as const,
+  unreadCount: ["unreadCount"] as const,
 };
 
 export function createDeadlineXApi(client: ApiClient) {
@@ -353,6 +374,120 @@ export function createDeadlineXApi(client: ApiClient) {
           body: payload,
         },
       ),
+
+    listMyDeadlines: (
+      params: {
+        category?: string[];
+        application_status?: string[];
+        source?: "all" | "saved" | "tracked";
+        include_expired?: boolean;
+        q?: string;
+        limit?: number;
+        offset?: number;
+      } = {},
+    ): Promise<DeadlineListOut> =>
+      client.request<DeadlineListOut>("/v1/me/deadlines", {
+        query: {
+          category: params.category,
+          application_status: params.application_status,
+          source: params.source,
+          include_expired: params.include_expired,
+          q: params.q,
+          limit: params.limit,
+          offset: params.offset,
+        },
+      }),
+
+    getUpcomingDeadlines: (
+      params: { days?: number; category?: string[]; limit?: number } = {},
+    ): Promise<UpcomingDeadlinesSummaryOut> =>
+      client.request<UpcomingDeadlinesSummaryOut>("/v1/me/deadlines/upcoming", {
+        query: {
+          days: params.days,
+          category: params.category,
+          limit: params.limit,
+        },
+      }),
+
+    getCalendar: (
+      params: { month?: string; category?: string[]; application_status?: string[] } = {},
+    ): Promise<CalendarResponseOut> =>
+      client.request<CalendarResponseOut>("/v1/me/calendar", {
+        query: {
+          month: params.month,
+          category: params.category,
+          application_status: params.application_status,
+        },
+      }),
+
+    listMyReminders: (
+      params: {
+        status?: ReminderStatus | "";
+        opportunity_id?: string;
+        limit?: number;
+        offset?: number;
+      } = {},
+    ): Promise<ReminderListOut> =>
+      client.request<ReminderListOut>("/v1/me/reminders", {
+        query: {
+          status: params.status || undefined,
+          opportunity_id: params.opportunity_id,
+          limit: params.limit,
+          offset: params.offset,
+        },
+      }),
+
+    createMyReminder: (payload: ReminderCreateIn): Promise<ReminderOut> =>
+      client.request<ReminderOut>("/v1/me/reminders", {
+        method: "POST",
+        body: payload,
+      }),
+
+    cancelMyReminder: (reminderId: string, reason?: string | null): Promise<ReminderOut> =>
+      client.request<ReminderOut>(`/v1/me/reminders/${reminderId}/cancel`, {
+        method: "POST",
+        body: reason ? { reason } : {},
+      }),
+
+    reconcileMyReminders: (): Promise<ReminderReconcileSummaryOut> =>
+      client.request<ReminderReconcileSummaryOut>("/v1/me/reminders/reconcile", {
+        method: "POST",
+      }),
+
+    getReminderPreferences: (): Promise<ReminderPreferencesOut> =>
+      client.request<ReminderPreferencesOut>("/v1/me/reminders/preferences"),
+
+    patchReminderPreferences: (
+      payload: ReminderPreferencesPatch,
+    ): Promise<ReminderPreferencesOut> =>
+      client.request<ReminderPreferencesOut>("/v1/me/reminders/preferences", {
+        method: "PATCH",
+        body: payload,
+      }),
+
+    listMyNotifications: (
+      params: { unread_only?: boolean; channel?: "in_app" | "email"; limit?: number } = {},
+    ): Promise<NotificationListOut> =>
+      client.request<NotificationListOut>("/v1/me/notifications", {
+        query: {
+          unread_only: params.unread_only,
+          channel: params.channel,
+          limit: params.limit,
+        },
+      }),
+
+    getUnreadNotificationCount: (): Promise<UnreadCountOut> =>
+      client.request<UnreadCountOut>("/v1/me/notifications/unread-count"),
+
+    markNotificationRead: (notificationId: string): Promise<NotificationOut> =>
+      client.request<NotificationOut>(`/v1/me/notifications/${notificationId}/read`, {
+        method: "POST",
+      }),
+
+    markAllNotificationsRead: (): Promise<UnreadCountOut> =>
+      client.request<UnreadCountOut>("/v1/me/notifications/read-all", {
+        method: "POST",
+      }),
   };
 }
 

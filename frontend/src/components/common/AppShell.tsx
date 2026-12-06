@@ -1,7 +1,9 @@
 import { useState, type ReactNode } from "react";
 import {
+  Bell,
   Bookmark,
   Briefcase,
+  Calendar,
   ClipboardList,
   Compass,
   LogOut,
@@ -41,8 +43,10 @@ export function AppShell({ children }: { children: ReactNode }) {
       ? [
           { to: "/app", label: "Overview", icon: Compass, showInBottomNav: true },
           { to: "/opportunities", label: "Opportunities", icon: Briefcase, showInBottomNav: true },
-          { to: "/saved", label: "Saved", icon: Bookmark, showInBottomNav: true },
+          { to: "/calendar", label: "Calendar", icon: Calendar, showInBottomNav: true },
+          { to: "/saved", label: "Saved", icon: Bookmark, showInBottomNav: false },
           { to: "/tracker", label: "Tracker", icon: ClipboardList, showInBottomNav: true },
+          { to: "/reminders", label: "Reminders", icon: Bell, showInBottomNav: false },
         ]
       : [{ to: "/onboarding", label: "Onboarding", icon: Sparkles, showInBottomNav: true }]),
     { to: "/profile", label: "Profile", icon: User, showInBottomNav: true },

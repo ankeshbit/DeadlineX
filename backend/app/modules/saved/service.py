@@ -16,6 +16,7 @@ from app.core.time import utcnow
 from app.modules.applications import service as applications_service
 from app.modules.matching import service as matching_service
 from app.modules.opportunities import presenters as opp_presenters
+from app.modules.reminders import service as reminders_service
 from app.modules.saved import repository
 from app.modules.saved.models import SavedOpportunity
 from app.modules.saved.schemas import (
@@ -44,6 +45,14 @@ def save_opportunity(
         opportunity_id=opportunity_id,
         now=now,
     )
+    db.flush()
+    reminders_service.reconcile_user_opportunity_reminders(
+        db,
+        user_id=user_id,
+        opportunity_id=opportunity_id,
+        reason="Opportunity saved",
+        now=now,
+    )
     db.commit()
     return SavedStatusOut(
         opportunity_id=opportunity_id,
@@ -59,7 +68,16 @@ def unsave_opportunity(
     opportunity_id: UUID,
 ) -> None:
     """Remove an owned saved bookmark idempotently without affecting applications."""
+    now = utcnow()
     repository.delete_saved_opportunity(db, user_id=user_id, opportunity_id=opportunity_id)
+    db.flush()
+    reminders_service.reconcile_user_opportunity_reminders(
+        db,
+        user_id=user_id,
+        opportunity_id=opportunity_id,
+        reason="Opportunity unsaved",
+        now=now,
+    )
     db.commit()
 
 

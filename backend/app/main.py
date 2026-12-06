@@ -20,8 +20,10 @@ from app.modules.applications.router import router as applications_router
 from app.modules.auth.router import router as auth_router
 from app.modules.catalog.router import router as catalog_router
 from app.modules.matching.router import router as matching_router
+from app.modules.notifications.router import router as notifications_router
 from app.modules.opportunities.router import router as opportunities_router
 from app.modules.profiles.router import router as profiles_router
+from app.modules.reminders.router import router as reminders_router
 from app.modules.saved.router import router as saved_router
 from app.modules.sources.router import router as sources_router
 from app.modules.users.router import router as users_router
@@ -98,6 +100,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(matching_router)
     application.include_router(saved_router)
     application.include_router(applications_router)
+    application.include_router(reminders_router)
+    application.include_router(notifications_router)
     application.include_router(admin_router)
     application.include_router(sources_router)
     return application

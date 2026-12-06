@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 from uuid import UUID
 
 from sqlalchemy import (
+    Boolean,
     CheckConstraint,
     DateTime,
     ForeignKey,
@@ -91,6 +92,15 @@ class UserProfile(TimestampMixin, Base):
         nullable=False,
         default=lambda: [10080, 4320, 1440, 0],
         server_default=text("'[10080, 4320, 1440, 0]'::jsonb"),
+    )
+    reminders_enabled: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=text("true")
+    )
+    remind_saved_opportunities: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=text("true")
+    )
+    remind_tracked_applications: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=text("true")
     )
     email_digest_day: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
     profile_version: Mapped[int] = mapped_column(

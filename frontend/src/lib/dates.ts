@@ -52,7 +52,7 @@ export function toIstDateInputValue(deadlineAt: string | null): string {
   return year && month && day ? `${year}-${month}-${day}` : "";
 }
 
-export function formatDateTime(isoString: string | null): string {
+export function formatDateTime(isoString: string | null, timeZone = "Asia/Kolkata"): string {
   if (!isoString) {
     return "—";
   }
@@ -61,11 +61,32 @@ export function formatDateTime(isoString: string | null): string {
     return isoString;
   }
   return new Intl.DateTimeFormat("en-IN", {
-    timeZone: "Asia/Kolkata",
+    timeZone: timeZone || "Asia/Kolkata",
     day: "2-digit",
     month: "short",
     year: "numeric",
     hour: "2-digit",
     minute: "2-digit",
   }).format(parsed);
+}
+
+export function formatDeadlineCountdown(
+  daysRemaining: number | null,
+  secondsRemaining: number | null,
+  isExpired: boolean,
+): string {
+  if (isExpired) {
+    return "Expired";
+  }
+  if (daysRemaining === null) {
+    return "Rolling";
+  }
+  if (daysRemaining > 0) {
+    return `${daysRemaining}d left`;
+  }
+  if (secondsRemaining !== null && secondsRemaining > 0) {
+    const hours = Math.max(1, Math.floor(secondsRemaining / 3600));
+    return `${hours}h left`;
+  }
+  return "Due today";
 }

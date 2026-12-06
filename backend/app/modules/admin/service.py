@@ -19,6 +19,7 @@ from app.modules.opportunities.schemas import (
     OpportunityRejectIn,
     OpportunityUpdateIn,
 )
+from app.modules.reminders import service as reminders_service
 
 
 def list_opportunities(
@@ -113,6 +114,13 @@ def update_opportunity(
                 user_agent=user_agent,
             )
             matching_service.refresh_matches_for_opportunity(db, opportunity_id=out.id)
+            if changes.keys() & {"deadline_at", "deadline_has_time", "is_rolling"}:
+                reminders_service.reconcile_reminders_for_opportunity(
+                    db,
+                    opportunity_id=out.id,
+                    reason="Admin updated opportunity deadline",
+                    notify_deadline_change="deadline_at" in changes,
+                )
         db.commit()
         return out
     except Exception:
@@ -185,6 +193,11 @@ def reject_opportunity(
             user_agent=user_agent,
         )
         matching_service.remove_matches_for_opportunity(db, opportunity_id=out.id)
+        reminders_service.cancel_reminders_for_opportunity(
+            db,
+            opportunity_id=out.id,
+            reason=f"Opportunity rejected: {details['reason']}",
+        )
         db.commit()
         return out
     except Exception:

@@ -1,8 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowRight,
+  Bell,
   Bookmark,
   Briefcase,
+  Calendar,
   CalendarClock,
   CheckCircle2,
   ClipboardList,
@@ -19,9 +21,10 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { queryKeys } from "@/lib/api";
-import { formatDeadlineDisplay } from "@/lib/dates";
+import { formatDeadlineCountdown, formatDeadlineDisplay } from "@/lib/dates";
 import { useAuth } from "@/providers/AuthProvider";
 import { useToast } from "@/providers/ToastProvider";
+import type { ApplicationStatus } from "@/types/api";
 
 export function AppHomePage() {
   const { api, account } = useAuth();
@@ -41,6 +44,12 @@ export function AppHomePage() {
   const trackerSummaryQuery = useQuery({
     queryKey: queryKeys.trackerSummary,
     queryFn: api.getTrackerSummary,
+  });
+
+  const upcomingDeadlinesQuery = useQuery({
+    queryKey: queryKeys.upcomingDeadlines(30),
+    queryFn: () => api.getUpcomingDeadlines({ days: 30, limit: 5 }),
+    retry: false,
   });
 
   const refreshMutation = useMutation({
@@ -142,16 +151,101 @@ export function AppHomePage() {
 
         <div className="grid gap-4 lg:grid-cols-2">
           <Card>
-            <CardHeader>
-              <CardTitle>Upcoming Tracked Deadlines</CardTitle>
-              <CardDescription>
-                Nearest closing dates across your active tracked applications.
-              </CardDescription>
+            <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
+              <div>
+                <CardTitle>Upcoming Tracked Deadlines</CardTitle>
+                <CardDescription>
+                  Nearest closing dates across your saved and tracked opportunities.
+                </CardDescription>
+              </div>
+              <div className="flex gap-1.5">
+                <Button asChild variant="outline" size="sm">
+                  <Link to="/calendar">
+                    <Calendar className="h-3.5 w-3.5" />
+                    Calendar
+                  </Link>
+                </Button>
+                <Button asChild variant="outline" size="sm">
+                  <Link to="/reminders">
+                    <Bell className="h-3.5 w-3.5" />
+                    Reminders
+                  </Link>
+                </Button>
+              </div>
             </CardHeader>
             <CardContent className="space-y-2.5">
-              {upcomingDeadlines.length === 0 ? (
+              {upcomingDeadlinesQuery.data && upcomingDeadlinesQuery.data.items.length > 0 ? (
+                upcomingDeadlinesQuery.data.items.map((item) => (
+                  <div
+                    key={item.opportunity_id}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-background p-3"
+                  >
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Badge variant="default">{item.category.name}</Badge>
+                        {item.application_status ? (
+                          <ApplicationStatusBadge
+                            status={item.application_status as ApplicationStatus}
+                          />
+                        ) : (
+                          <Badge variant="neutral">Saved</Badge>
+                        )}
+                        <Badge
+                          variant={
+                            item.reminder_summary.status === "scheduled" ? "success" : "neutral"
+                          }
+                        >
+                          {item.reminder_summary.status === "scheduled"
+                            ? `${item.reminder_summary.scheduled_count} reminder${item.reminder_summary.scheduled_count === 1 ? "" : "s"}`
+                            : item.reminder_summary.status === "fired"
+                              ? "Sent"
+                              : "No reminders"}
+                        </Badge>
+                        <span className="text-xs font-medium text-foreground">
+                          {formatDeadlineCountdown(
+                            item.days_remaining,
+                            item.seconds_remaining,
+                            item.is_expired,
+                          )}
+                        </span>
+                      </div>
+                      <Link
+                        to={
+                          item.application_id
+                            ? `/tracker/${item.application_id}`
+                            : `/opportunities/${item.opportunity_id}`
+                        }
+                        className="block truncate text-sm font-medium text-foreground hover:text-primary hover:underline"
+                      >
+                        {item.title}
+                      </Link>
+                      <p className="text-xs text-muted-foreground">{item.organization}</p>
+                      <p className="flex items-center gap-1 text-xs text-muted-foreground">
+                        <CalendarClock className="h-3.5 w-3.5" />
+                        {formatDeadlineDisplay(
+                          item.deadline_at,
+                          item.deadline_has_time,
+                          upcomingDeadlinesQuery.data?.timezone ?? userTimezone,
+                        )}
+                      </p>
+                    </div>
+                    <Button asChild variant="outline" size="sm">
+                      <Link
+                        to={
+                          item.application_id
+                            ? `/tracker/${item.application_id}`
+                            : `/opportunities/${item.opportunity_id}`
+                        }
+                      >
+                        Open
+                      </Link>
+                    </Button>
+                  </div>
+                ))
+              ) : upcomingDeadlines.length === 0 ? (
                 <p className="text-sm text-muted-foreground">
-                  No upcoming deadlines on tracked applications yet.
+                  No upcoming deadlines yet. Save or track an opportunity to see countdowns and
+                  reminders here.
                 </p>
               ) : (
                 upcomingDeadlines.map((app) => (

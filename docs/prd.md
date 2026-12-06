@@ -312,7 +312,7 @@ Rules: missing → NULL; uncertain → field flagged unverified in field_confide
 • Countdown on cards; dashboard widgets: Due this week, Overdue (tracked but not applied); calendar (month/agenda view) of saved/tracked deadlines.
 • Default reminder offsets: 7d, 3d, 1d, 0d (deadline day at 09:00 user-local). Users can toggle defaults and add custom reminders (offset or exact datetime) per tracked opportunity.
 • All timestamps TIMESTAMPTZ in UTC; user timezone in user_profiles.timezone (IANA name). Date-only deadlines (no time) are stored as end-of-day 23:59:59 in Asia/Kolkata with deadline_has_time = false, and displayed date-only.
-• Reminder uniqueness: UNIQUE (user_id, opportunity_id, kind, offset_minutes) for default reminders and a deterministic dedupe_key for all.
+• Reminder uniqueness: `uq_reminders_active_default_user_opp_offset` enforces unique active scheduled reminders per `(user_id, opportunity_id, kind, offset_minutes) WHERE kind = 'default' AND offset_minutes IS NOT NULL AND status = 'scheduled'`, alongside a deterministic SHA-256 `dedupe_key` across all reminders.
 • Deadline change (P1 detection; the update path is P0 for admin edits): on verified deadline change → cancel pending reminders for the old deadline → recompute → notify affected users (those who saved/tracked and have not applied).
 7.11 Notifications (FR-NOTIF)
 • Channels: in-app (P0), email (P0); Telegram (P1, optional).
@@ -515,11 +515,11 @@ Only verified (and not past deadline) listings are public. A reported listing st
 9.6 Duplicate prevention (runtime)
 (1) exact canonical_url match; (2) exact content_hash match; (3) fuzzy: RapidFuzz.token_set_ratio(title) ≥ 90 AND normalized organization match (ratio ≥ 90) AND deadline within ±1 day (or both NULL) → candidate duplicate. (1)–(2) link to the existing record automatically; (3) creates a duplicate_of suggestion for the admin, never an automatic merge. Schema support is in §12.
 9.7 Reminders and deadline-change handling
-• A reminder is a row (reminders) with fire_at (UTC), kind, offset_minutes, dedupe_key = sha1(user_id|opportunity_id|deadline_at|offset).
-• Celery Beat runs dispatch_due_reminders every minute: SELECT ... WHERE status='scheduled' AND fire_at <= now() FOR UPDATE SKIP LOCKED LIMIT 200, creates notifications, and marks the reminder fired in the same transaction.
-• On a deadline change, a service method (called inside the admin-edit transaction) marks reminders with the old deadline_at as cancelled and creates new ones; unique dedupe_key makes it idempotent.
+• A reminder is a row (reminders) with fire_at (UTC), kind, offset_minutes, dedupe_key = sha256(user_id|opportunity_id|kind|offset|deadline_snapshot|custom_tag).
+• Worker task / service entrypoint fire_due_reminders claims due scheduled reminders via SELECT ... WHERE status='scheduled' AND fire_at <= now() FOR UPDATE SKIP LOCKED LIMIT 100, creates notifications idempotently, and marks eligible reminders fired in the same transaction; dispatch_pending_email_notifications claims pending/retryable emails separately via atomic UPDATE ... RETURNING before calling EmailProvider.
+• On a deadline change, reconcile_reminders_for_opportunity (called inside the admin-edit transaction) marks obsolete scheduled reminders cancelled, creates new ones when still future, and enqueues deadline_changed notifications once per active user.
 • Reminders already in the past at creation time are not created (a user who saves an item 2 days before the deadline gets only the 1-day and day-of reminders).
-• Reminders are skipped if the application status is applied, selected, rejected or expired (user already acted).
+• Reminders are suppressed whenever the user's application is in a terminal state (selected, rejected, or expired).
 10. User Flows
 10.1 Sign-up and onboarding
 flowchart TD

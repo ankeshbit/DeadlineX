@@ -104,3 +104,15 @@ class NotificationPreference(TimestampMixin, Base):
     )
 
     user: Mapped[User] = relationship("User", back_populates="notification_preferences")
+
+
+DEFAULT_NOTIFICATION_MATRIX: tuple[tuple[str, str, bool], ...] = (
+    ("deadline_reminder", "in_app", True),
+    ("deadline_reminder", "email", True),
+    ("deadline_changed", "in_app", True),
+    ("deadline_changed", "email", True),
+    ("application_reminder", "in_app", True),
+    ("application_reminder", "email", False),
+    ("system", "in_app", True),
+    ("system", "email", False),
+)

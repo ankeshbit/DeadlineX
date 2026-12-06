@@ -160,6 +160,9 @@ export interface NotificationPreferenceItem {
 export interface SettingsOut {
   timezone: string;
   reminder_defaults: number[];
+  reminders_enabled?: boolean;
+  remind_saved_opportunities?: boolean;
+  remind_tracked_applications?: boolean;
   email_digest_day: number | null;
   notification_preferences: NotificationPreferenceItem[];
 }
@@ -167,6 +170,9 @@ export interface SettingsOut {
 export interface SettingsPatch {
   timezone?: string;
   reminder_defaults?: number[];
+  reminders_enabled?: boolean;
+  remind_saved_opportunities?: boolean;
+  remind_tracked_applications?: boolean;
   email_digest_day?: number | null;
   notification_preferences?: NotificationPreferenceItem[];
 }
@@ -787,5 +793,184 @@ export interface SubmissionRejectIn {
 export interface SubmissionMarkDuplicateIn {
   duplicate_of_opportunity_id: string;
   note?: string | null;
+}
+
+export type ReminderKind = "default" | "custom";
+export type ReminderStatus = "scheduled" | "fired" | "cancelled" | "skipped";
+export type ReminderSourceType = "auto" | "saved" | "application" | "custom";
+
+export interface ReminderDeliveryStatusOut {
+  channel: "in_app" | "email";
+  status: string;
+  attempts: number;
+  sent_at: string | null;
+  last_error: string | null;
+}
+
+export interface ReminderOpportunitySnippetOut {
+  id: string;
+  title: string;
+  organization: string;
+  category: OpportunityCategoryOut;
+  deadline_at: string | null;
+  deadline_has_time: boolean;
+  is_rolling: boolean;
+  verification_status: VerificationStatus;
+  application_url: string;
+}
+
+export interface ReminderOut {
+  id: string;
+  opportunity_id: string;
+  kind: ReminderKind;
+  source_type: ReminderSourceType;
+  offset_minutes: number | null;
+  deadline_snapshot: string;
+  fire_at: string;
+  status: ReminderStatus;
+  schedule_reason: string | null;
+  cancel_reason: string | null;
+  cancelled_at: string | null;
+  fired_at: string | null;
+  created_at: string;
+  updated_at: string;
+  opportunity: ReminderOpportunitySnippetOut | null;
+  deliveries: ReminderDeliveryStatusOut[];
+}
+
+export interface ReminderListOut {
+  items: ReminderOut[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+export interface ReminderCreateIn {
+  opportunity_id: string;
+  offset_minutes?: number | null;
+  fire_at?: string | null;
+}
+
+export interface ReminderPreferencesOut {
+  reminders_enabled: boolean;
+  email_enabled: boolean;
+  in_app_enabled: boolean;
+  deadline_changed_email_enabled: boolean;
+  deadline_changed_in_app_enabled: boolean;
+  timezone: string;
+  reminder_defaults: number[];
+  remind_saved_opportunities: boolean;
+  remind_tracked_applications: boolean;
+}
+
+export interface ReminderPreferencesPatch {
+  reminders_enabled?: boolean;
+  email_enabled?: boolean;
+  in_app_enabled?: boolean;
+  deadline_changed_email_enabled?: boolean;
+  deadline_changed_in_app_enabled?: boolean;
+  timezone?: string;
+  reminder_defaults?: number[];
+  remind_saved_opportunities?: boolean;
+  remind_tracked_applications?: boolean;
+}
+
+export interface ReminderReconcileSummaryOut {
+  created: number;
+  updated: number;
+  cancelled: number;
+  skipped_past: number;
+}
+
+export interface DeadlineReminderSummaryOut {
+  scheduled_count: number;
+  fired_count: number;
+  cancelled_count: number;
+  next_fire_at: string | null;
+  status: "scheduled" | "fired" | "none";
+}
+
+export interface DeadlineItemOut {
+  opportunity_id: string;
+  title: string;
+  organization: string;
+  category: OpportunityCategoryOut;
+  deadline_at: string | null;
+  deadline_has_time: boolean;
+  canonical_date: string | null;
+  local_date: string | null;
+  is_rolling: boolean;
+  is_expired: boolean;
+  days_remaining: number | null;
+  seconds_remaining: number | null;
+  location: string | null;
+  work_mode: WorkMode | null;
+  verification_status: VerificationStatus;
+  is_saved: boolean;
+  application_id: string | null;
+  application_status: string | null;
+  application_url: string;
+  reminder_summary: DeadlineReminderSummaryOut;
+}
+
+export interface DeadlineListOut {
+  items: DeadlineItemOut[];
+  total: number;
+  limit: number;
+  offset: number;
+  timezone: string;
+}
+
+export interface UpcomingDeadlinesSummaryOut {
+  due_today_count: number;
+  due_in_7_days_count: number;
+  total_upcoming_count: number;
+  scheduled_reminders_count: number;
+  timezone: string;
+  items: DeadlineItemOut[];
+}
+
+export interface CalendarDayBucketOut {
+  date: string;
+  items: DeadlineItemOut[];
+}
+
+export interface CalendarResponseOut {
+  month: string;
+  from_date: string;
+  to_date: string;
+  timezone: string;
+  days: CalendarDayBucketOut[];
+  items: DeadlineItemOut[];
+}
+
+export interface NotificationOut {
+  id: string;
+  type: string;
+  title: string;
+  body: string;
+  data: Record<string, unknown>;
+  channel: string;
+  status: string;
+  attempts: number;
+  next_retry_at: string | null;
+  provider_message_id: string | null;
+  last_error: string | null;
+  scheduled_for: string | null;
+  sent_at: string | null;
+  read_at: string | null;
+  created_at: string;
+}
+
+export interface NotificationListOut {
+  items: NotificationOut[];
+  total: number;
+  unread_count: number;
+  limit: number;
+  offset: number;
+}
+
+export interface UnreadCountOut {
+  unread_count: number;
 }
 

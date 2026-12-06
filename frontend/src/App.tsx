@@ -13,6 +13,7 @@ import { AdminOpportunitiesPage } from "@/pages/AdminOpportunitiesPage";
 import { AdminSourcesPage } from "@/pages/AdminSourcesPage";
 import { AppHomePage } from "@/pages/AppHomePage";
 import { ApplicationDetailPage } from "@/pages/ApplicationDetailPage";
+import { CalendarPage } from "@/pages/CalendarPage";
 import { ForgotPasswordPage } from "@/pages/ForgotPasswordPage";
 import { LandingPage } from "@/pages/LandingPage";
 import { LoginPage } from "@/pages/LoginPage";
@@ -20,6 +21,7 @@ import { OnboardingPage } from "@/pages/OnboardingPage";
 import { OpportunitiesPage } from "@/pages/OpportunitiesPage";
 import { OpportunityDetailPage } from "@/pages/OpportunityDetailPage";
 import { ProfilePage } from "@/pages/ProfilePage";
+import { RemindersPage } from "@/pages/RemindersPage";
 import { ResetPasswordPage } from "@/pages/ResetPasswordPage";
 import { SavedOpportunitiesPage } from "@/pages/SavedOpportunitiesPage";
 import { SettingsPage } from "@/pages/SettingsPage";
@@ -74,6 +76,8 @@ export function AppRoutes() {
         <Route path="/saved" element={<SavedOpportunitiesPage />} />
         <Route path="/tracker" element={<TrackerPage />} />
         <Route path="/tracker/:id" element={<ApplicationDetailPage />} />
+        <Route path="/calendar" element={<CalendarPage />} />
+        <Route path="/reminders" element={<RemindersPage />} />
       </Route>
 
       <Route element={<RequireAdmin />}>

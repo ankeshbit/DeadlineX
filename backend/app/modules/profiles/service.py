@@ -12,6 +12,7 @@ from app.core.time import utcnow
 from app.modules.catalog.schemas import SkillOut
 from app.modules.catalog.service import resolve_skills, validate_active_category_ids
 from app.modules.matching import service as matching_service
+from app.modules.notifications.models import DEFAULT_NOTIFICATION_MATRIX
 from app.modules.profiles import repository
 from app.modules.profiles.models import UserProfile
 from app.modules.profiles.schemas import (
@@ -29,18 +30,10 @@ from app.modules.profiles.schemas import (
     UserSkillsPut,
     WorkModePrefLiteral,
 )
+from app.modules.reminders import service as reminders_service
 
 # Default P0 notification matrix per PRD_AUDIT.md §2 Issue 4 when user rows are absent.
-_DEFAULT_NOTIFICATION_MATRIX: tuple[tuple[str, str, bool], ...] = (
-    ("deadline_reminder", "in_app", True),
-    ("deadline_reminder", "email", True),
-    ("deadline_changed", "in_app", True),
-    ("deadline_changed", "email", True),
-    ("application_reminder", "in_app", True),
-    ("application_reminder", "email", False),
-    ("system", "in_app", True),
-    ("system", "email", False),
-)
+_DEFAULT_NOTIFICATION_MATRIX = DEFAULT_NOTIFICATION_MATRIX
 
 
 def _is_field_populated(value: object) -> bool:
@@ -166,6 +159,10 @@ def patch_profile(db: Session, *, user_id: UUID, payload: ProfilePatch) -> Profi
     db.flush()
     if fields_set:
         matching_service.refresh_user_matches_in_tx(db, user_id=user_id)
+        if "timezone" in fields_set:
+            reminders_service.reconcile_reminders_for_user(
+                db, user_id=user_id, reason="Profile timezone updated"
+            )
     db.commit()
     db.refresh(profile)
     return _build_profile_out(db, profile=profile)
@@ -243,6 +240,9 @@ def get_settings(db: Session, *, user_id: UUID) -> SettingsOut:
     return SettingsOut(
         timezone=profile.timezone,
         reminder_defaults=list(profile.reminder_defaults),
+        reminders_enabled=profile.reminders_enabled,
+        remind_saved_opportunities=profile.remind_saved_opportunities,
+        remind_tracked_applications=profile.remind_tracked_applications,
         email_digest_day=profile.email_digest_day,
         notification_preferences=_merged_notification_preferences(db, user_id=user_id),
     )
@@ -257,6 +257,18 @@ def patch_settings(db: Session, *, user_id: UUID, payload: SettingsPatch) -> Set
         profile.timezone = payload.timezone
     if "reminder_defaults" in fields_set and payload.reminder_defaults is not None:
         profile.reminder_defaults = list(payload.reminder_defaults)
+    if "reminders_enabled" in fields_set and payload.reminders_enabled is not None:
+        profile.reminders_enabled = payload.reminders_enabled
+    if (
+        "remind_saved_opportunities" in fields_set
+        and payload.remind_saved_opportunities is not None
+    ):
+        profile.remind_saved_opportunities = payload.remind_saved_opportunities
+    if (
+        "remind_tracked_applications" in fields_set
+        and payload.remind_tracked_applications is not None
+    ):
+        profile.remind_tracked_applications = payload.remind_tracked_applications
     if "email_digest_day" in fields_set:
         profile.email_digest_day = payload.email_digest_day
 
@@ -272,15 +284,35 @@ def patch_settings(db: Session, *, user_id: UUID, payload: SettingsPatch) -> Set
             ],
         )
 
-    if fields_set & {"timezone", "reminder_defaults", "email_digest_day"}:
+    if fields_set & {
+        "timezone",
+        "reminder_defaults",
+        "reminders_enabled",
+        "remind_saved_opportunities",
+        "remind_tracked_applications",
+        "email_digest_day",
+    }:
         profile.updated_at = utcnow()
 
     db.flush()
+    if fields_set & {
+        "timezone",
+        "reminder_defaults",
+        "reminders_enabled",
+        "remind_saved_opportunities",
+        "remind_tracked_applications",
+    }:
+        reminders_service.reconcile_reminders_for_user(
+            db, user_id=user_id, reason="User settings updated"
+        )
     db.commit()
     db.refresh(profile)
     return SettingsOut(
         timezone=profile.timezone,
         reminder_defaults=list(profile.reminder_defaults),
+        reminders_enabled=profile.reminders_enabled,
+        remind_saved_opportunities=profile.remind_saved_opportunities,
+        remind_tracked_applications=profile.remind_tracked_applications,
         email_digest_day=profile.email_digest_day,
         notification_preferences=_merged_notification_preferences(db, user_id=user_id),
     )
