@@ -7,6 +7,7 @@ from collections.abc import Sequence
 from app import models as _models  # noqa: F401 - register all ORM mappers for CLI runs
 from app.core.config import Settings, get_settings
 from app.core.db import session_scope
+from app.db.demo_seed import seed_demo_data
 from app.modules.users.repository import get_by_email, set_role
 
 
@@ -43,6 +44,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Promote an existing user to administrator role by email",
     )
     promote_parser.add_argument("email", help="Email address of an existing synced user")
+
+    subparsers.add_parser(
+        "demo-seed",
+        help="Seed idempotent fictional demo opportunities, sources, and submissions (local only)",
+    )
     return parser
 
 
@@ -56,6 +62,19 @@ def main(argv: Sequence[str] | None = None, *, settings: Settings | None = None)
         stream = sys.stdout if ok else sys.stderr
         print(message, file=stream)
         return 0 if ok else 1
+
+    if args.command == "demo-seed":
+        try:
+            counts = seed_demo_data(settings=settings)
+        except RuntimeError as exc:
+            print(str(exc), file=sys.stderr)
+            return 1
+        print(
+            f"Demo seed complete: {counts['opportunities_added']} opportunities, "
+            f"{counts['sources_added']} sources, {counts['submissions_added']} submissions added.",
+            file=sys.stdout,
+        )
+        return 0
 
     parser.print_help(sys.stderr)
     return 2

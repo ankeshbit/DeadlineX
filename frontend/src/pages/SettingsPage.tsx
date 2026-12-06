@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Download, Plus, ShieldCheck, X } from "lucide-react";
-import { Link } from "react-router-dom";
+import { Download, Plus, ShieldCheck, Trash2, X } from "lucide-react";
+import { Link, useNavigate } from "react-router-dom";
 
 import { AppShell } from "@/components/common/AppShell";
 import { ErrorState, FormErrorBanner, FormField, FormSectionSkeleton } from "@/components/common/StateViews";
@@ -34,9 +34,10 @@ function formatOffsetLabel(minutes: number): string {
 }
 
 export function SettingsPage() {
-  const { api } = useAuth();
+  const { api, deleteAccount } = useAuth();
   const { theme, setTheme } = useTheme();
   const { notify } = useToast();
+  const navigate = useNavigate();
   const queryClient = useQueryClient();
 
   const settingsQuery = useQuery({
@@ -57,6 +58,11 @@ export function SettingsPage() {
   const [downloadingExport, setDownloadingExport] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
   const [exportSuccess, setExportSuccess] = useState<string | null>(null);
+
+  const [deletePanelOpen, setDeletePanelOpen] = useState(false);
+  const [deleteConfirmText, setDeleteConfirmText] = useState("");
+  const [deletingAccount, setDeletingAccount] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   const hydrate = (data: SettingsOut) => {
     setTimezone(data.timezone);
@@ -423,6 +429,106 @@ export function SettingsPage() {
                 {downloadingExport ? "Preparing export..." : "Download My Data"}
               </Button>
             </div>
+          </CardContent>
+        </Card>
+
+        <Card className="border-danger/30">
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2 text-danger">
+              <Trash2 className="h-5 w-5" />
+              Delete Account
+            </CardTitle>
+            <CardDescription>
+              Permanently erase your DeadlineX account, profile, bookmarks, application tracker,
+              reminders, and notifications.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <p className="text-sm text-muted-foreground">
+              This action is immediate and irreversible. Your Firebase user and all owned data are
+              deleted immediately (non-personal audit logs retain an anonymized accountability
+              entry). Export your data above before deleting if you want a backup.
+            </p>
+
+            {deleteError && <FormErrorBanner message={deleteError} />}
+
+            {!deletePanelOpen ? (
+              <div className="flex justify-end">
+                <Button
+                  type="button"
+                  variant="destructive"
+                  disabled={saving || downloadingExport}
+                  onClick={() => {
+                    setDeleteError(null);
+                    setDeleteConfirmText("");
+                    setDeletePanelOpen(true);
+                  }}
+                >
+                  <Trash2 className="h-4 w-4" />
+                  Delete Account
+                </Button>
+              </div>
+            ) : (
+              <div className="space-y-3 rounded-lg border border-danger/40 bg-danger/5 p-4">
+                <FormField
+                  id="delete-account-confirm"
+                  label='Type "DELETE" to permanently erase your account'
+                  required
+                >
+                  <Input
+                    id="delete-account-confirm"
+                    value={deleteConfirmText}
+                    onChange={(e) => setDeleteConfirmText(e.target.value)}
+                    placeholder="DELETE"
+                    disabled={deletingAccount}
+                  />
+                </FormField>
+                <div className="flex flex-wrap items-center justify-end gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={deletingAccount}
+                    onClick={() => {
+                      setDeletePanelOpen(false);
+                      setDeleteConfirmText("");
+                      setDeleteError(null);
+                    }}
+                  >
+                    Cancel
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="destructive"
+                    disabled={deletingAccount || deleteConfirmText.trim() !== "DELETE"}
+                    onClick={async () => {
+                      setDeleteError(null);
+                      setDeletingAccount(true);
+                      try {
+                        await deleteAccount();
+                        notify({
+                          title: "Account deleted",
+                          description: "Your account and personal records have been erased.",
+                          variant: "success",
+                        });
+                        navigate("/login", { replace: true });
+                      } catch (err) {
+                        setDeleteError(
+                          err instanceof ApiError
+                            ? err.message
+                            : err instanceof Error
+                              ? err.message
+                              : "Unable to delete account right now.",
+                        );
+                      } finally {
+                        setDeletingAccount(false);
+                      }
+                    }}
+                  >
+                    {deletingAccount ? "Deleting account..." : "Permanently Delete Account"}
+                  </Button>
+                </div>
+              </div>
+            )}
           </CardContent>
         </Card>
       </div>

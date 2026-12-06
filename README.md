@@ -31,7 +31,22 @@ DeadlineX/
 
 ## Quick Start (Windows 11 PowerShell)
 
-### 1. Create `.env`
+Start the entire local environment (Docker Compose stack, PostgreSQL migrations, idempotent fictional demo seed via `python -m app.cli demo-seed`, and Vite dev server) with **one command**:
+
+```powershell
+.\scripts\dev-start.ps1
+```
+
+Additional local lifecycle scripts:
+- `.\scripts\dev-status.ps1` — Check Docker container health, HTTP probes, Mailpit, Emulator, and Celery worker ping
+- `.\scripts\dev-stop.ps1` — Stop frontend + Docker services cleanly without deleting local data
+- `.\scripts\dev-reset.ps1` — Destructive local reset (prompts `RESET` before wiping volumes, re-migrating, and re-seeding)
+
+See [docs/LOCAL_TESTING_GUIDE.md](docs/LOCAL_TESTING_GUIDE.md) for complete Windows 11 setup, student/admin account creation (`promote-admin`), Firebase Emulator email verification, Mailpit inbox usage, and troubleshooting.
+
+### Manual Step-by-Step Alternative
+
+#### 1. Create `.env`
 
 ```powershell
 Copy-Item .env.example .env
@@ -344,6 +359,7 @@ See [docs/PRODUCTION_READINESS_AUDIT.md](docs/PRODUCTION_READINESS_AUDIT.md) and
 - [docs/PRODUCTION_READINESS_AUDIT.md](docs/PRODUCTION_READINESS_AUDIT.md) — Security & readiness audit (`P3-02`)
 - [docs/LAUNCH_CHECKLIST.md](docs/LAUNCH_CHECKLIST.md) — Pre-launch verification checklist (`P3-02`, updated `P4-05` / `P4-04`)
 - [docs/LEGAL_REVIEW_CHECKLIST.md](docs/LEGAL_REVIEW_CHECKLIST.md) — Legal, Privacy Policy (`/privacy`), Terms (`/terms`), & `MINIMUM_AGE` sign-off checklist (`P4-04`)
+- [docs/LOCAL_TESTING_GUIDE.md](docs/LOCAL_TESTING_GUIDE.md) — Windows 11 PowerShell local founder testing & demo-seed guide
 - [docs/operations/BACKUP_RESTORE.md](docs/operations/BACKUP_RESTORE.md) — Neon PITR, Redis, and Celery backup/restore runbook (`P4-05`)
 - [docs/operations/INCIDENT_RESPONSE.md](docs/operations/INCIDENT_RESPONSE.md) — Production incident playbooks (`P4-05`)
 - [docs/operations/MONITORING_CHECKLIST.md](docs/operations/MONITORING_CHECKLIST.md) — Health, Celery worker, and SQL diagnostics checklist (`P4-05`)

@@ -138,6 +138,9 @@ export function createDeadlineXApi(client: ApiClient) {
       return client.downloadFile("/v1/me/export", `deadlinex-data-export-${today}.json`);
     },
 
+    deleteMyAccount: (confirm: "DELETE"): Promise<void> =>
+      client.request<void>("/v1/me", { method: "DELETE", body: { confirm } }),
+
     getProfile: (): Promise<ProfileOut> => client.request<ProfileOut>("/v1/me/profile"),
 
     patchProfile: (payload: ProfilePatch): Promise<ProfileOut> =>

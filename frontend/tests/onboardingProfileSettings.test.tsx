@@ -155,6 +155,9 @@ function setupMockFetch(
       });
     }
     if (url.endsWith("/v1/me")) {
+      if (method === "DELETE") {
+        return new Response(null, { status: 204 });
+      }
       const me: MeOut = {
         id: currentProfile.user_id,
         email: "priya@college.edu.in",
@@ -569,5 +572,55 @@ describe("Onboarding wizard, Profile, and Settings pages", () => {
       expect(authClient.signOut).toHaveBeenCalled();
     });
     anchorClickSpy.mockRestore();
+  });
+
+  it("requires typing DELETE before permanently deleting account on SettingsPage", async () => {
+    const { fetchMock } = setupMockFetch(makeProfile());
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const authClient = makeAuthClient();
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <ThemeProvider>
+          <ToastProvider>
+            <AuthProvider authClient={authClient} client={apiClient}>
+              <MemoryRouter initialEntries={["/settings"]}>
+                <Routes>
+                  <Route path="/settings" element={<SettingsPage />} />
+                  <Route path="/login" element={<div>Login Page Redirect</div>} />
+                </Routes>
+              </MemoryRouter>
+            </AuthProvider>
+          </ToastProvider>
+        </ThemeProvider>
+      </QueryClientProvider>,
+    );
+
+    const openBtn = await screen.findByRole("button", { name: /^Delete Account$/i });
+    fireEvent.click(openBtn);
+
+    const confirmBtn = screen.getByRole("button", { name: /Permanently Delete Account/i });
+    expect(confirmBtn).toBeDisabled();
+
+    fireEvent.change(screen.getByLabelText(/Type "DELETE"/i), { target: { value: "delete" } });
+    expect(confirmBtn).toBeDisabled();
+
+    fireEvent.change(screen.getByLabelText(/Type "DELETE"/i), { target: { value: "DELETE" } });
+    expect(confirmBtn).toBeEnabled();
+    fireEvent.click(confirmBtn);
+
+    await waitFor(() => {
+      expect(screen.getByText("Login Page Redirect")).toBeInTheDocument();
+    });
+    const deleteCall = fetchMock.mock.calls.find(
+      ([url, init]) =>
+        String(url).endsWith("/v1/me") &&
+        (init?.method ?? "GET").toUpperCase() === "DELETE",
+    );
+    expect(deleteCall).toBeDefined();
+    expect(JSON.parse(String(deleteCall?.[1]?.body))).toEqual({ confirm: "DELETE" });
+    expect(authClient.signOut).toHaveBeenCalled();
   });
 });

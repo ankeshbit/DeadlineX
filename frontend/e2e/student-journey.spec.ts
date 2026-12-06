@@ -129,7 +129,7 @@ test.describe("DeadlineX End-to-End Browser Workflows", () => {
     // 4. Discovery, search, save, and application tracker
     await page.goto("/opportunities");
     await page.getByLabel("Search opportunities").fill(TAG);
-    await page.getByRole("button", { name: "Search" }).click();
+    await page.getByRole("button", { name: "Search", exact: true }).click();
     await expect(page.getByText(OPP_TITLE)).toBeVisible();
     await page.getByRole("link", { name: "View details" }).first().click();
 
@@ -199,5 +199,19 @@ test.describe("DeadlineX End-to-End Browser Workflows", () => {
     await page.getByLabel("Filter audit action").selectOption("report.dismissed");
     await page.getByRole("button", { name: "Inspect" }).first().click();
     await expect(page.getByText("Redacted Audit Event Detail")).toBeVisible();
+
+    // 8. Student returns to Settings and deletes disposable account via UI
+    await page.getByRole("button", { name: "Log out" }).first().click();
+    await page.goto("/login");
+    await page.locator("#login-email").fill(STUDENT_EMAIL);
+    await page.locator("#login-password").fill(PASSWORD);
+    await page.getByRole("button", { name: "Log in" }).click();
+    await expect(page).toHaveURL(/\/app/);
+
+    await page.goto("/settings");
+    await page.getByRole("button", { name: /^Delete Account$/i }).click();
+    await page.locator("#delete-account-confirm").fill("DELETE");
+    await page.getByRole("button", { name: /Permanently Delete Account/i }).click();
+    await expect(page).toHaveURL(/\/login/);
   });
 });

@@ -33,6 +33,7 @@ export interface AuthContextValue {
   }) => Promise<MeOut>;
   loginWithGoogle: (options?: { ageConfirmed?: boolean }) => Promise<MeOut>;
   logout: () => Promise<void>;
+  deleteAccount: () => Promise<void>;
   resendVerification: () => Promise<void>;
   refreshVerification: () => Promise<MeOut | null>;
   refreshAccount: () => Promise<MeOut | null>;
@@ -255,6 +256,21 @@ export function AuthProvider({
     }
   }, [authClient, resetSession]);
 
+  const deleteAccount = useCallback(async () => {
+    suppressListenerSyncRef.current = true;
+    try {
+      await api.deleteMyAccount("DELETE");
+      try {
+        await authClient.signOut();
+      } catch {
+        // Account is already erased server-side; ignore local signOut cleanup failures.
+      }
+      resetSession(null);
+    } finally {
+      suppressListenerSyncRef.current = false;
+    }
+  }, [api, authClient, resetSession]);
+
   const resendVerification = useCallback(async () => {
     await authClient.resendVerificationEmail();
   }, [authClient]);
@@ -315,6 +331,7 @@ export function AuthProvider({
       signupWithEmail,
       loginWithGoogle,
       logout,
+      deleteAccount,
       resendVerification,
       refreshVerification,
       refreshAccount,
@@ -326,6 +343,7 @@ export function AuthProvider({
       applyProfileUpdate,
       authError,
       clearAuthError,
+      deleteAccount,
       firebaseUser,
       loginWithEmail,
       loginWithGoogle,

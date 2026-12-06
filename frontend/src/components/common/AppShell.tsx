@@ -59,8 +59,9 @@ export function AppShell({ children }: { children: ReactNode }) {
   const bottomNavItems = navItems.filter((item) => item.showInBottomNav !== false).slice(0, 5);
 
   const handleLogout = async () => {
+    // Leave protected/admin routes first so RouteGuards do not capture `state.from` for the next user.
+    navigate("/login", { replace: true, state: null });
     await logout();
-    navigate("/login", { replace: true });
   };
 
   return (
