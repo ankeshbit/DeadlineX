@@ -24,6 +24,7 @@ export class ApiError extends Error {
   readonly code: string;
   readonly details?: ApiErrorDetailItem[] | Record<string, unknown>;
   readonly requestId?: string;
+  readonly retryAfterSeconds?: number;
 
   constructor(
     status: number,
@@ -31,6 +32,7 @@ export class ApiError extends Error {
     message: string,
     details?: ApiErrorDetailItem[] | Record<string, unknown>,
     requestId?: string,
+    retryAfterSeconds?: number,
   ) {
     super(message);
     this.name = "ApiError";
@@ -38,6 +40,7 @@ export class ApiError extends Error {
     this.code = code;
     this.details = details;
     this.requestId = requestId;
+    this.retryAfterSeconds = retryAfterSeconds;
   }
 }
 
@@ -100,17 +103,47 @@ async function parseResponseBody(response: Response): Promise<unknown> {
   }
 }
 
-function toApiError(status: number, payload: unknown): ApiError {
+function toApiError(status: number, payload: unknown, retryAfterHeader?: string | null): ApiError {
+  const headerRetry = retryAfterHeader ? Number(retryAfterHeader) : NaN;
   if (isErrorEnvelope(payload)) {
+    const detailRetry =
+      !Array.isArray(payload.error.details) &&
+      typeof payload.error.details?.retry_after_seconds === "number"
+        ? payload.error.details.retry_after_seconds
+        : Number.isFinite(headerRetry)
+          ? headerRetry
+          : undefined;
     return new ApiError(
       status,
       payload.error.code,
       payload.error.message,
       payload.error.details,
       payload.error.request_id,
+      detailRetry,
     );
   }
-  return new ApiError(status, status === 401 ? "invalid_token" : "http_error", `Request failed (${status})`);
+  const fallbackCode =
+    status === 401
+      ? "invalid_token"
+      : status === 403
+        ? "forbidden"
+        : status === 429
+          ? "rate_limited"
+          : "http_error";
+  const fallbackMessage =
+    status === 429
+      ? "Too many requests. Please wait a moment and try again."
+      : status >= 500
+        ? "The DeadlineX service encountered a temporary error. Please try again."
+        : `Request failed (${status})`;
+  return new ApiError(
+    status,
+    fallbackCode,
+    fallbackMessage,
+    undefined,
+    undefined,
+    Number.isFinite(headerRetry) ? headerRetry : undefined,
+  );
 }
 
 export function extractFieldErrors(error: unknown): Record<string, string> {
@@ -223,13 +256,13 @@ export class ApiClient {
       if (response.status === 401 && authMode === "required") {
         const parsed = await parseResponseBody(response);
         await this.onUnauthorized?.();
-        throw toApiError(401, parsed);
+        throw toApiError(401, parsed, response.headers.get("Retry-After"));
       }
     }
 
     const parsedBody = await parseResponseBody(response);
     if (!response.ok) {
-      throw toApiError(response.status, parsedBody);
+      throw toApiError(response.status, parsedBody, response.headers.get("Retry-After"));
     }
 
     return parsedBody as T;

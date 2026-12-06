@@ -7,6 +7,14 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict
 
 
+class AccountDeleteIn(BaseModel):
+    """Explicit confirmation payload required for immediate hard account deletion."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    confirm: Literal["DELETE"]
+
+
 class UserProfileSummaryOut(BaseModel):
     """Summary of the authenticated user's academic profile."""
 

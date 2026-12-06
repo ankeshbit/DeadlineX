@@ -9,7 +9,9 @@ from uuid import UUID
 from fastapi import APIRouter, Body, Depends, Query, Response, status
 from sqlalchemy.orm import Session
 
+from app.core.config import Settings, get_settings
 from app.core.db import get_db
+from app.core.rate_limit import enforce_rate_limit
 from app.core.security import get_current_user
 from app.modules.reminders import service
 from app.modules.reminders.schemas import (
@@ -121,13 +123,26 @@ def read_my_reminders(
     )
 
 
+def _enforce_reminder_write_limit(settings: Settings, user_id: UUID) -> None:
+    enforce_rate_limit(
+        settings,
+        scope="reminders_write",
+        subject_id=f"user:{user_id}",
+        max_requests=settings.rate_limit_reminders_write_max_requests,
+        window_seconds=settings.rate_limit_reminders_write_window_seconds,
+        message="Too many reminder modifications.",
+    )
+
+
 @router.post("/reminders", response_model=ReminderOut, status_code=status.HTTP_201_CREATED)
 def create_my_reminder(
     payload: ReminderCreateIn,
     user: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
+    settings: Annotated[Settings, Depends(get_settings)],
 ) -> ReminderOut:
     """Create a custom reminder for an eligible active opportunity."""
+    _enforce_reminder_write_limit(settings, user.id)
     return service.create_custom_reminder(db, user_id=user.id, payload=payload)
 
 
@@ -145,8 +160,10 @@ def patch_reminder_preferences(
     payload: ReminderPreferencesPatch,
     user: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
+    settings: Annotated[Settings, Depends(get_settings)],
 ) -> ReminderPreferencesOut:
     """Update reminder preferences server-side and reconcile user schedules."""
+    _enforce_reminder_write_limit(settings, user.id)
     return service.update_reminder_preferences(db, user_id=user.id, payload=payload)
 
 
@@ -154,8 +171,10 @@ def patch_reminder_preferences(
 def reconcile_my_reminders(
     user: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
+    settings: Annotated[Settings, Depends(get_settings)],
 ) -> ReminderReconcileSummaryOut:
     """Reconcile all saved and tracked opportunity reminders for the authenticated user."""
+    _enforce_reminder_write_limit(settings, user.id)
     summary = service.reconcile_reminders_for_user(
         db,
         user_id=user.id,
@@ -170,9 +189,11 @@ def cancel_my_reminder(
     reminder_id: UUID,
     user: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
+    settings: Annotated[Settings, Depends(get_settings)],
     payload: Annotated[ReminderCancelIn | None, Body()] = None,
 ) -> ReminderOut:
     """Cancel an eligible scheduled reminder belonging to the authenticated user."""
+    _enforce_reminder_write_limit(settings, user.id)
     return service.cancel_my_reminder(
         db,
         user_id=user.id,
@@ -186,8 +207,10 @@ def delete_my_reminder(
     reminder_id: UUID,
     user: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
+    settings: Annotated[Settings, Depends(get_settings)],
 ) -> Response:
     """Cancel/delete a scheduled reminder cleanly."""
+    _enforce_reminder_write_limit(settings, user.id)
     service.cancel_my_reminder(
         db,
         user_id=user.id,

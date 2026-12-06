@@ -24,6 +24,7 @@ import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { queryKeys } from "@/lib/api";
 import { formatDeadlineDisplay } from "@/lib/dates";
+import { toSafeExternalUrl } from "@/lib/utils";
 import { useAuth } from "@/providers/AuthProvider";
 import { useToast } from "@/providers/ToastProvider";
 import type { ApplicationOut, ApplicationSort, ApplicationStatus } from "@/types/api";
@@ -389,7 +390,7 @@ export function TrackerPage() {
 
                       <Button asChild variant="outline" size="sm">
                         <a
-                          href={app.effective_application_url}
+                          href={toSafeExternalUrl(app.effective_application_url) ?? "#"}
                           target="_blank"
                           rel="noopener noreferrer nofollow ugc"
                         >

@@ -1,18 +1,19 @@
 """FastAPI application factory for DeadlineX."""
 
 import logging
+import re
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from uuid import uuid4
 
-from fastapi import FastAPI, Request, Response
+from fastapi import FastAPI, Request, Response, status
 from fastapi.middleware.cors import CORSMiddleware
 
 from app import models as _models  # noqa: F401 - register ORM mappers before serving requests
-from app.core.config import Settings, get_settings
+from app.core.config import Settings, get_settings, validate_runtime_settings
 from app.core.db import dispose_app_db_state, init_app_db_state
-from app.core.errors import register_exception_handlers
+from app.core.errors import _envelope_response, register_exception_handlers
 from app.core.health import router as health_router
 from app.core.logging import configure_logging, request_id_ctx
 from app.modules.admin.router import router as admin_router
@@ -29,6 +30,7 @@ from app.modules.sources.router import router as sources_router
 from app.modules.users.router import router as users_router
 
 logger = logging.getLogger(__name__)
+_REQUEST_ID_PATTERN = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 
 
 @asynccontextmanager
@@ -41,6 +43,7 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
 def create_app(settings: Settings | None = None) -> FastAPI:
     """Create and configure the FastAPI application."""
     resolved_settings = settings or get_settings()
+    validate_runtime_settings(resolved_settings)
     configure_logging(resolved_settings.log_level)
 
     application = FastAPI(
@@ -71,10 +74,57 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         request: Request,
         call_next: Callable[[Request], Awaitable[Response]],
     ) -> Response:
-        req_id = request.headers.get("X-Request-ID") or uuid4().hex
+        raw_req_id = (request.headers.get("X-Request-ID") or "").strip()
+        req_id = raw_req_id if _REQUEST_ID_PATTERN.fullmatch(raw_req_id) else uuid4().hex
         token = request_id_ctx.set(req_id)
         started_at = time.perf_counter()
+
+        def _attach_headers(resp: Response) -> Response:
+            resp.headers["X-Request-ID"] = req_id
+            resp.headers["X-Content-Type-Options"] = "nosniff"
+            resp.headers["X-Frame-Options"] = "DENY"
+            resp.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+            resp.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+            if request.url.path.startswith(("/v1/auth", "/v1/me", "/v1/admin")):
+                resp.headers.setdefault("Cache-Control", "no-store")
+            if resolved_settings.app_env in ("staging", "production"):
+                resp.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+            return resp
+
         try:
+            max_bytes = resolved_settings.max_request_body_bytes
+            raw_content_length = request.headers.get("Content-Length")
+            if raw_content_length is not None:
+                try:
+                    content_length = int(raw_content_length)
+                except ValueError:
+                    return _attach_headers(
+                        _envelope_response(
+                            status.HTTP_400_BAD_REQUEST,
+                            "bad_request",
+                            "Invalid Content-Length header",
+                        )
+                    )
+                if content_length > max_bytes:
+                    return _attach_headers(
+                        _envelope_response(
+                            status.HTTP_413_CONTENT_TOO_LARGE,
+                            "payload_too_large",
+                            f"Request body exceeds maximum allowed size of {max_bytes} bytes",
+                        )
+                    )
+
+            if request.method in ("POST", "PUT", "PATCH", "DELETE"):
+                body = await request.body()
+                if len(body) > max_bytes:
+                    return _attach_headers(
+                        _envelope_response(
+                            status.HTTP_413_CONTENT_TOO_LARGE,
+                            "payload_too_large",
+                            f"Request body exceeds maximum allowed size of {max_bytes} bytes",
+                        )
+                    )
+
             response = await call_next(request)
         finally:
             duration_ms = round((time.perf_counter() - started_at) * 1000, 2)
@@ -88,8 +138,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             )
             request_id_ctx.reset(token)
 
-        response.headers["X-Request-ID"] = req_id
-        return response
+        return _attach_headers(response)
 
     application.include_router(health_router)
     application.include_router(auth_router)

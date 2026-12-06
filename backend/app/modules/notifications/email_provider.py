@@ -172,6 +172,10 @@ def get_email_provider(settings: Settings) -> EmailProvider:
     """Instantiate the configured EmailProvider without leaking secrets."""
     if settings.email_provider == "resend":
         if not settings.resend_api_key:
+            if settings.app_env in ("staging", "production"):
+                raise RuntimeError(
+                    "RESEND_API_KEY must be configured when EMAIL_PROVIDER=resend in staging/prod"
+                )
             logger.warning("RESEND_API_KEY missing; falling back to console email provider")
             return ConsoleEmailProvider()
         return ResendEmailProvider(

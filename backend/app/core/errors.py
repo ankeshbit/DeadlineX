@@ -86,6 +86,7 @@ def _envelope_response(
     code: str,
     message: str,
     details: list[dict[str, Any]] | dict[str, Any] | None = None,
+    headers: dict[str, str] | None = None,
 ) -> JSONResponse:
     body = ErrorEnvelope(
         error=ErrorDetail(
@@ -95,7 +96,11 @@ def _envelope_response(
             request_id=request_id_ctx.get(),
         )
     )
-    return JSONResponse(status_code=status_code, content=body.model_dump(exclude_none=True))
+    return JSONResponse(
+        status_code=status_code,
+        content=body.model_dump(exclude_none=True),
+        headers=headers,
+    )
 
 
 def register_exception_handlers(app: FastAPI) -> None:
@@ -103,7 +108,18 @@ def register_exception_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(AppError)
     async def handle_app_error(_request: Request, exc: AppError) -> JSONResponse:
-        return _envelope_response(exc.status_code, exc.code, exc.message, exc.details)
+        headers: dict[str, str] | None = None
+        if isinstance(exc, RateLimitedError) and isinstance(exc.details, dict):
+            retry_after = exc.details.get("retry_after_seconds")
+            if isinstance(retry_after, int) and retry_after > 0:
+                headers = {"Retry-After": str(retry_after)}
+        return _envelope_response(
+            exc.status_code,
+            exc.code,
+            exc.message,
+            exc.details,
+            headers=headers,
+        )
 
     @app.exception_handler(RequestValidationError)
     async def handle_validation_error(

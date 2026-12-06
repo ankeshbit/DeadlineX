@@ -26,6 +26,7 @@ import { Select } from "@/components/ui/select";
 import { queryKeys } from "@/lib/api";
 import { ApiError } from "@/lib/apiClient";
 import { formatDateTime, toIstDateInputValue } from "@/lib/dates";
+import { toSafeExternalUrl } from "@/lib/utils";
 import { useAuth } from "@/providers/AuthProvider";
 import { useToast } from "@/providers/ToastProvider";
 import type {
@@ -437,9 +438,9 @@ export function AdminIngestionPage() {
                         </p>
                       </div>
                       <a
-                        href={activeDetail.url}
+                        href={toSafeExternalUrl(activeDetail.url) ?? "#"}
                         target="_blank"
-                        rel="noreferrer"
+                        rel="noopener noreferrer nofollow ugc"
                         className="inline-flex items-center gap-1 text-xs text-primary hover:underline"
                       >
                         Source link

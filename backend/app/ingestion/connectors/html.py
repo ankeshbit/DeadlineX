@@ -8,7 +8,7 @@ from urllib.parse import urljoin
 
 from bs4 import BeautifulSoup, Tag
 
-from app.ingestion.connectors.base import ConnectorConfigError, RawEntry
+from app.ingestion.connectors.base import ConnectorConfigError, RawEntry, validate_max_items_config
 
 
 def _select_text(root: Tag, selector: str | None) -> str | None:
@@ -39,6 +39,7 @@ class HtmlSelectorConnector:
     connector_key = "html_selector"
 
     def validate_config(self, config: dict[str, Any]) -> None:
+        validate_max_items_config(config, default=50)
         selectors = config.get("selectors")
         if not isinstance(selectors, dict):
             raise ConnectorConfigError(
@@ -71,7 +72,7 @@ class HtmlSelectorConnector:
 
         selectors: dict[str, str] = config["selectors"]
         item_nodes = soup.select(selectors["item"])
-        max_items = int(config.get("max_items", 50))
+        max_items = validate_max_items_config(config, default=50)
         results: list[RawEntry] = []
 
         for node in item_nodes[:max_items]:

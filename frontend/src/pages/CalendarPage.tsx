@@ -23,7 +23,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Select } from "@/components/ui/select";
 import { queryKeys } from "@/lib/api";
 import { formatDeadlineCountdown, formatDeadlineDisplay } from "@/lib/dates";
-import { cn } from "@/lib/utils";
+import { cn, toSafeExternalUrl } from "@/lib/utils";
 import { useAuth } from "@/providers/AuthProvider";
 import type { ApplicationStatus, DeadlineItemOut } from "@/types/api";
 
@@ -404,9 +404,9 @@ export function CalendarPage() {
                             {item.deadline_has_time ? "Exact timestamp" : "Date-only (IST)"}
                           </Badge>
                           <a
-                            href={item.application_url}
+                            href={toSafeExternalUrl(item.application_url) ?? "#"}
                             target="_blank"
-                            rel="noreferrer"
+                            rel="noopener noreferrer nofollow ugc"
                             className="inline-flex items-center gap-1 text-primary hover:underline"
                           >
                             Apply

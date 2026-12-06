@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import ipaddress
 import logging
 import time
 from threading import Lock
+from typing import Any, cast
+from uuid import UUID
 
+from fastapi import Request
 from redis import Redis
 
 from app.core.config import Settings
@@ -13,12 +17,65 @@ from app.core.errors import RateLimitedError
 
 logger = logging.getLogger(__name__)
 
-# Fallback in-memory counter used only when Redis is unreachable in isolated unit environments.
+# Atomic fixed-window increment + initial TTL assignment script.
+_ATOMIC_RATE_LIMIT_LUA = """
+local count = redis.call('INCR', KEYS[1])
+local ttl = redis.call('TTL', KEYS[1])
+if count == 1 or ttl < 0 then
+    redis.call('EXPIRE', KEYS[1], tonumber(ARGV[1]))
+    ttl = tonumber(ARGV[1])
+end
+return {count, ttl}
+"""
+
+_CLIENT_LOCK = Lock()
+_REDIS_CLIENTS: dict[str, Redis] = {}
+
+# Fallback in-memory counter used only when Redis is unreachable.
 _LOCAL_LOCK = Lock()
 _LOCAL_COUNTERS: dict[str, tuple[int, float]] = {}
 
 
-def _enforce_local_limit(key: str, *, max_requests: int, window_seconds: int) -> None:
+def _get_redis_client(redis_url: str) -> Redis:
+    with _CLIENT_LOCK:
+        client = _REDIS_CLIENTS.get(redis_url)
+        if client is None:
+            client = Redis.from_url(
+                redis_url,
+                socket_connect_timeout=2,
+                socket_timeout=2,
+            )
+            _REDIS_CLIENTS[redis_url] = client
+        return client
+
+
+def get_rate_limit_subject_key(request: Request, *, user_id: UUID | None = None) -> str:
+    """Derive a stable rate-limit subject identifier from authenticated user_id or client IP."""
+    if user_id is not None:
+        return f"user:{user_id}"
+    raw_host = request.client.host if request.client else None
+    if raw_host:
+        try:
+            return f"ip:{ipaddress.ip_address(raw_host)}"
+        except ValueError:
+            pass
+    return "ip:unknown"
+
+
+def _format_limit_message(message: str | None, retry_after: int) -> str:
+    if message:
+        return f"{message} Please retry after {retry_after} seconds."
+    return f"Too many requests. Please retry after {retry_after} seconds."
+
+
+def _enforce_local_limit(
+    key: str,
+    *,
+    scope: str,
+    max_requests: int,
+    window_seconds: int,
+    message: str | None = None,
+) -> None:
     now = time.monotonic()
     with _LOCAL_LOCK:
         count, reset_at = _LOCAL_COUNTERS.get(key, (0, now + window_seconds))
@@ -30,8 +87,8 @@ def _enforce_local_limit(key: str, *, max_requests: int, window_seconds: int) ->
         if count > max_requests:
             retry_after = max(1, int(reset_at - now))
             raise RateLimitedError(
-                f"Too many refresh requests. Please retry after {retry_after} seconds.",
-                details={"retry_after_seconds": retry_after},
+                _format_limit_message(message, retry_after),
+                details={"retry_after_seconds": retry_after, "scope": scope},
             )
 
 
@@ -48,40 +105,36 @@ def enforce_rate_limit(
     subject_id: str,
     max_requests: int,
     window_seconds: int,
+    message: str | None = None,
 ) -> None:
-    """Increment fixed-window counter in Redis and raise RateLimitedError (429) when exceeded."""
+    """Increment fixed-window counter in Redis atomically and raise 429 when exceeded."""
     redis_key = f"ratelimit:{scope}:{subject_id}"
-    client: Redis | None = None
     try:
-        client = Redis.from_url(
-            settings.redis_url,
-            socket_connect_timeout=2,
-            socket_timeout=2,
+        client = _get_redis_client(settings.redis_url)
+        raw_res = cast(
+            list[Any],
+            client.eval(_ATOMIC_RATE_LIMIT_LUA, 1, redis_key, str(window_seconds)),
         )
-        pipe = client.pipeline(transaction=True)
-        pipe.incr(redis_key)
-        pipe.ttl(redis_key)
-        raw_count, raw_ttl = pipe.execute()
-        count = int(raw_count)
-        ttl = int(raw_ttl)
-        if count == 1 or ttl < 0:
-            client.expire(redis_key, window_seconds)
-            ttl = window_seconds
+        count = int(raw_res[0])
+        ttl = int(raw_res[1])
         if count > max_requests:
             retry_after = max(1, ttl)
             raise RateLimitedError(
-                f"Too many refresh requests. Please retry after {retry_after} seconds.",
-                details={"retry_after_seconds": retry_after},
+                _format_limit_message(message, retry_after),
+                details={"retry_after_seconds": retry_after, "scope": scope},
             )
     except RateLimitedError:
         raise
     except Exception:
         logger.warning(
             "Redis rate limiter unavailable; using process-local fallback",
-            extra={"scope": scope},
+            extra={"scope": scope, "app_env": settings.app_env},
             exc_info=True,
         )
-        _enforce_local_limit(redis_key, max_requests=max_requests, window_seconds=window_seconds)
-    finally:
-        if client is not None:
-            client.close()
+        _enforce_local_limit(
+            redis_key,
+            scope=scope,
+            max_requests=max_requests,
+            window_seconds=window_seconds,
+            message=message,
+        )

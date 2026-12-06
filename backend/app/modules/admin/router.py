@@ -1,6 +1,5 @@
 """Administrative HTTP endpoints for opportunity creation, editing, and publishing."""
 
-import ipaddress
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -8,7 +7,7 @@ from fastapi import APIRouter, Depends, Query, Request, status
 from sqlalchemy.orm import Session
 
 from app.core.db import get_db
-from app.core.security import require_admin
+from app.core.security import extract_request_audit_metadata, require_admin
 from app.modules.admin import service as admin_service
 from app.modules.opportunities.schemas import (
     AdminOpportunityDetailOut,
@@ -23,18 +22,6 @@ from app.modules.opportunities.schemas import (
 from app.modules.users.models import User
 
 router = APIRouter(prefix="/v1/admin/opportunities", tags=["admin"])
-
-
-def _request_metadata(request: Request) -> tuple[str | None, str | None]:
-    raw_host = request.client.host if request.client else None
-    client_ip: str | None = None
-    if raw_host:
-        try:
-            client_ip = str(ipaddress.ip_address(raw_host))
-        except ValueError:
-            client_ip = None
-    user_agent = request.headers.get("User-Agent")
-    return client_ip, user_agent
 
 
 @router.get("", response_model=AdminOpportunityListOut)
@@ -76,7 +63,7 @@ def create_admin_opportunity(
     db: Annotated[Session, Depends(get_db)],
 ) -> AdminOpportunityOut:
     """Create a manual opportunity in pending_verification status."""
-    ip, user_agent = _request_metadata(request)
+    ip, user_agent = extract_request_audit_metadata(request)
     return admin_service.create_opportunity(
         db,
         admin_user_id=admin_user.id,
@@ -95,7 +82,7 @@ def update_admin_opportunity(
     db: Annotated[Session, Depends(get_db)],
 ) -> AdminOpportunityOut:
     """Edit an opportunity with optimistic version concurrency checks."""
-    ip, user_agent = _request_metadata(request)
+    ip, user_agent = extract_request_audit_metadata(request)
     return admin_service.update_opportunity(
         db,
         opportunity_id=opportunity_id,
@@ -115,7 +102,7 @@ def approve_admin_opportunity(
     db: Annotated[Session, Depends(get_db)],
 ) -> AdminOpportunityOut:
     """Approve and publish an opportunity to verified status."""
-    ip, user_agent = _request_metadata(request)
+    ip, user_agent = extract_request_audit_metadata(request)
     return admin_service.approve_opportunity(
         db,
         opportunity_id=opportunity_id,
@@ -135,7 +122,7 @@ def reject_admin_opportunity(
     db: Annotated[Session, Depends(get_db)],
 ) -> AdminOpportunityOut:
     """Reject an opportunity with a required reason."""
-    ip, user_agent = _request_metadata(request)
+    ip, user_agent = extract_request_audit_metadata(request)
     return admin_service.reject_opportunity(
         db,
         opportunity_id=opportunity_id,

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import ipaddress
 import json
 import os
 import threading
@@ -17,7 +18,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import Settings, get_settings
 from app.core.db import get_db
-from app.core.errors import ForbiddenError, UnauthorizedError
+from app.core.errors import AppError, ForbiddenError, UnauthorizedError
 from app.modules.users.models import User
 from app.modules.users.repository import get_by_firebase_uid
 
@@ -57,6 +58,8 @@ def _normalize_display_name(raw_name: object) -> str | None:
 def _get_or_init_firebase_app(settings: Settings) -> firebase_admin.App:
     """Initialize or reuse a named Firebase Admin App without global duplicate-app errors."""
     if settings.firebase_auth_emulator_host:
+        if settings.app_env in ("staging", "production"):
+            raise RuntimeError("Firebase Auth Emulator must never be enabled in staging/production")
         os.environ["FIREBASE_AUTH_EMULATOR_HOST"] = settings.firebase_auth_emulator_host
 
     mode = "emulator" if settings.firebase_auth_emulator_host else "prod"
@@ -271,3 +274,61 @@ def require_admin(
     if user.role != "admin":
         raise ForbiddenError("Administrator privileges required", code="forbidden")
     return user
+
+
+def extract_request_audit_metadata(request: Request) -> tuple[str | None, str | None]:
+    """Extract validated client IP and safely bounded User-Agent for audit logs."""
+    raw_host = request.client.host if request.client else None
+    client_ip: str | None = None
+    if raw_host:
+        try:
+            client_ip = str(ipaddress.ip_address(raw_host))
+        except ValueError:
+            client_ip = None
+
+    raw_ua = request.headers.get("User-Agent")
+    if isinstance(raw_ua, str) and raw_ua.strip():
+        user_agent: str | None = " ".join(raw_ua.split())[:512] or None
+    else:
+        user_agent = None
+    return client_ip, user_agent
+
+
+class AccountLifecycleManager(Protocol):
+    """Protocol for identity-provider token revocation and user deletion."""
+
+    def revoke_and_delete_user(self, *, firebase_uid: str) -> None:
+        """Revoke tokens and remove the identity user idempotently."""
+        ...
+
+
+class FirebaseAccountLifecycleManager:
+    """Firebase Admin SDK account revocation and deletion adapter."""
+
+    def __init__(self, settings: Settings) -> None:
+        self._settings = settings
+
+    def revoke_and_delete_user(self, *, firebase_uid: str) -> None:
+        try:
+            fb_app = _get_or_init_firebase_app(self._settings)
+            try:
+                firebase_auth.revoke_refresh_tokens(firebase_uid, app=fb_app)
+            except firebase_auth.UserNotFoundError:
+                return
+            try:
+                firebase_auth.delete_user(firebase_uid, app=fb_app)
+            except firebase_auth.UserNotFoundError:
+                return
+        except Exception as exc:
+            raise AppError(
+                "Unable to complete identity provider deletion; please retry.",
+                code="identity_provider_error",
+                status_code=502,
+            ) from exc
+
+
+def get_account_lifecycle_manager(
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> AccountLifecycleManager:
+    """Dependency returning the Firebase account revocation/deletion manager."""
+    return FirebaseAccountLifecycleManager(settings)

@@ -5,11 +5,13 @@ from __future__ import annotations
 import ipaddress
 import socket
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
+from typing import Any
 from urllib.parse import urljoin, urlsplit
 from urllib.robotparser import RobotFileParser
 
+import httpcore
 import httpx
 
 DnsResolverFn = Callable[[str, int], list[str]]
@@ -26,6 +28,7 @@ _BLOCKED_HOSTNAMES = frozenset(
     }
 )
 _BLOCKED_HOSTNAME_SUFFIXES = (".localhost", ".local", ".internal", ".arpa")
+_ALLOWED_HTTP_PORTS = frozenset({80, 443, 8080, 8443})
 _CGNAT_NETWORK = ipaddress.IPv4Network("100.64.0.0/10")
 _THIS_NETWORK = ipaddress.IPv4Network("0.0.0.0/8")
 _TEST_NET_1 = ipaddress.IPv4Network("192.0.2.0/24")
@@ -125,13 +128,65 @@ def _host_matches_allowlist(hostname: str, allowed_domains: list[str]) -> bool:
     return False
 
 
+def _validate_host_and_resolve_ips(
+    *,
+    hostname: str,
+    port: int,
+    allowed_domains: list[str] | None = None,
+    resolver: DnsResolverFn | None = None,
+) -> list[str]:
+    clean_host = hostname.strip().lower().rstrip(".")
+    if not clean_host:
+        raise SSRFBlockedError("URL is missing a valid hostname", retryable=False)
+
+    if clean_host in _BLOCKED_HOSTNAMES or clean_host.endswith(_BLOCKED_HOSTNAME_SUFFIXES):
+        raise SSRFBlockedError(f"Blocked internal hostname: {clean_host}", retryable=False)
+
+    if allowed_domains and not _host_matches_allowlist(clean_host, allowed_domains):
+        raise SSRFBlockedError(
+            f"Hostname '{clean_host}' is not in the configured domain allowlist",
+            retryable=False,
+        )
+
+    try:
+        ipaddress.ip_address(clean_host)
+    except ValueError:
+        pass
+    else:
+        if not is_public_ip(clean_host):
+            raise SSRFBlockedError(f"Blocked non-public IP literal: {clean_host}", retryable=False)
+        return [clean_host]
+
+    dns_fn = resolver or default_dns_resolver
+    try:
+        resolved_ips = dns_fn(clean_host, port)
+    except OSError as exc:
+        raise SSRFBlockedError(
+            f"DNS resolution failed for host '{clean_host}': {exc}",
+            retryable=False,
+        ) from exc
+
+    if not resolved_ips:
+        raise SSRFBlockedError(f"DNS returned no addresses for '{clean_host}'", retryable=False)
+
+    for ip_str in resolved_ips:
+        if not is_public_ip(ip_str):
+            raise SSRFBlockedError(
+                f"Resolved address '{ip_str}' for '{clean_host}' is private or prohibited",
+                retryable=False,
+            )
+
+    return resolved_ips
+
+
 def validate_public_http_url(
     url: str,
     *,
     allowed_domains: list[str] | None = None,
     resolver: DnsResolverFn | None = None,
+    allowed_ports: frozenset[int] = _ALLOWED_HTTP_PORTS,
 ) -> tuple[str, str, int, list[str]]:
-    """Validate URL scheme, host, optional allowlist, and resolved DNS IPs (fail-closed)."""
+    """Validate URL scheme, port, host, optional allowlist, and resolved DNS IPs (fail-closed)."""
     if not url or not isinstance(url, str):
         raise SSRFBlockedError("URL must be a non-empty string", retryable=False)
 
@@ -151,50 +206,66 @@ def validate_public_http_url(
     if not hostname:
         raise SSRFBlockedError("URL is missing a valid hostname", retryable=False)
 
-    if hostname in _BLOCKED_HOSTNAMES or hostname.endswith(_BLOCKED_HOSTNAME_SUFFIXES):
-        raise SSRFBlockedError(f"Blocked internal hostname: {hostname}", retryable=False)
-
     try:
         port = parts.port or (443 if scheme == "https" else 80)
     except ValueError as exc:
         raise SSRFBlockedError("Invalid URL port", retryable=False) from exc
 
-    if allowed_domains and not _host_matches_allowlist(hostname, allowed_domains):
-        raise SSRFBlockedError(
-            f"Hostname '{hostname}' is not in the configured domain allowlist",
-            retryable=False,
-        )
+    if allowed_ports and port not in allowed_ports:
+        raise SSRFBlockedError(f"Disallowed target port: {port}", retryable=False)
 
-    # Reject literal non-public IPs directly before DNS lookup.
-    try:
-        ipaddress.ip_address(hostname)
-    except ValueError:
-        pass
-    else:
-        if not is_public_ip(hostname):
-            raise SSRFBlockedError(f"Blocked non-public IP literal: {hostname}", retryable=False)
-        return cleaned, hostname, port, [hostname]
-
-    dns_fn = resolver or default_dns_resolver
-    try:
-        resolved_ips = dns_fn(hostname, port)
-    except OSError as exc:
-        raise SSRFBlockedError(
-            f"DNS resolution failed for host '{hostname}': {exc}",
-            retryable=False,
-        ) from exc
-
-    if not resolved_ips:
-        raise SSRFBlockedError(f"DNS returned no addresses for '{hostname}'", retryable=False)
-
-    for ip_str in resolved_ips:
-        if not is_public_ip(ip_str):
-            raise SSRFBlockedError(
-                f"Resolved address '{ip_str}' for '{hostname}' is private or prohibited",
-                retryable=False,
-            )
-
+    resolved_ips = _validate_host_and_resolve_ips(
+        hostname=hostname,
+        port=port,
+        allowed_domains=allowed_domains,
+        resolver=resolver,
+    )
     return cleaned, hostname, port, resolved_ips
+
+
+class _SSRFPinnedNetworkBackend(httpcore.SyncBackend):
+    """Connects strictly to SSRF-validated IP literals while preserving TLS SNI hostnames."""
+
+    def __init__(
+        self,
+        *,
+        allowed_domains: list[str] | None = None,
+        resolver: DnsResolverFn | None = None,
+    ) -> None:
+        self._allowed_domains = allowed_domains or []
+        self._resolver = resolver
+
+    def connect_tcp(
+        self,
+        host: str,
+        port: int,
+        timeout: float | None = None,
+        local_address: str | None = None,
+        socket_options: Iterable[Any] | None = None,
+    ) -> httpcore.NetworkStream:
+        if port not in _ALLOWED_HTTP_PORTS:
+            raise SSRFBlockedError(f"Disallowed target port: {port}", retryable=False)
+
+        resolved_ips = _validate_host_and_resolve_ips(
+            hostname=host,
+            port=port,
+            allowed_domains=self._allowed_domains,
+            resolver=self._resolver,
+        )
+        last_exc: Exception | None = None
+        for target_ip in resolved_ips:
+            try:
+                return super().connect_tcp(
+                    host=target_ip,
+                    port=port,
+                    timeout=timeout,
+                    local_address=local_address,
+                    socket_options=socket_options,
+                )
+            except (httpcore.ConnectError, httpcore.ConnectTimeout, OSError) as exc:
+                last_exc = exc
+        assert last_exc is not None
+        raise last_exc
 
 
 @dataclass(frozen=True, slots=True)
@@ -212,14 +283,12 @@ class FetchResult:
 
 
 class SafeFetcher:
-    """SSRF-safe HTTP fetcher enforcing DNS checks, redirect validation, size cap, and robots.txt.
+    """SSRF-safe HTTP fetcher enforcing IP pinning, redirects, byte caps, and robots.txt.
 
-    Security limitation documented cleanly per P1-09 requirements:
-    DNS resolution is validated immediately before each HTTP hop and redirect target. Because
-    standard httpx/socket connect resolves independently at connection time unless backed by an
-    isolated egress proxy or custom connect-time IP pinning transport, a narrow sub-millisecond DNS
-    rebinding TOCTOU window remains on unpinned hosts; use `allowed_domains` plus network-layer
-    egress firewalls in production.
+    Connect-time IP pinning validates resolved DNS records immediately inside the custom
+    httpcore SyncBackend before opening a socket (while preserving TLS SNI hostnames and
+    disabling ambient proxy inheritance via trust_env=False). Production deployments should
+    still pair this with OS/network-layer egress rules and `allowed_domains`.
     """
 
     def __init__(
@@ -254,10 +323,20 @@ class SafeFetcher:
             connect=self.connect_timeout,
             read=self.read_timeout,
         )
+        transport = self.transport
+        if transport is None:
+            transport = httpx.HTTPTransport(trust_env=False)
+            pool = getattr(transport, "_pool", None)
+            if pool is not None and hasattr(pool, "_network_backend"):
+                pool._network_backend = _SSRFPinnedNetworkBackend(
+                    allowed_domains=self.allowed_domains,
+                    resolver=self.resolver,
+                )
         return httpx.Client(
             timeout=timeout,
             follow_redirects=False,
-            transport=self.transport,
+            transport=transport,
+            trust_env=False,
             headers={"User-Agent": self.user_agent},
         )
 

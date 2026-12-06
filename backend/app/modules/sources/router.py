@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import ipaddress
 from typing import Annotated
 from uuid import UUID
 
@@ -11,7 +10,8 @@ from sqlalchemy.orm import Session
 
 from app.core.config import Settings, get_settings
 from app.core.db import get_db
-from app.core.security import require_admin
+from app.core.rate_limit import enforce_rate_limit
+from app.core.security import extract_request_audit_metadata, require_admin
 from app.ingestion.fetcher import DnsResolverFn, SafeFetcher, default_dns_resolver
 from app.modules.sources import service
 from app.modules.sources.schemas import (
@@ -50,18 +50,6 @@ def get_ingestion_fetcher(settings: Annotated[Settings, Depends(get_settings)]) 
         user_agent=settings.ingestion_user_agent,
         allowed_domains=settings.ingestion_allowed_domain_list or None,
     )
-
-
-def _request_metadata(request: Request) -> tuple[str | None, str | None]:
-    raw_host = request.client.host if request.client else None
-    client_ip: str | None = None
-    if raw_host:
-        try:
-            client_ip = str(ipaddress.ip_address(raw_host))
-        except ValueError:
-            client_ip = None
-    user_agent = request.headers.get("User-Agent")
-    return client_ip, user_agent
 
 
 @router.get("/sources", response_model=SourceListOut)
@@ -105,7 +93,7 @@ def create_admin_source(
     dns_resolver: Annotated[DnsResolverFn, Depends(get_ingestion_dns_resolver)],
 ) -> SourceOut:
     """Create an automated RSS/API/HTML ingestion source after SSRF and config validation."""
-    ip, user_agent = _request_metadata(request)
+    ip, user_agent = extract_request_audit_metadata(request)
     return service.create_source(
         db,
         admin_user_id=admin_user.id,
@@ -128,7 +116,7 @@ def update_admin_source(
     dns_resolver: Annotated[DnsResolverFn, Depends(get_ingestion_dns_resolver)],
 ) -> SourceOut:
     """Update a source configuration, terms review status, or enabled toggle."""
-    ip, user_agent = _request_metadata(request)
+    ip, user_agent = extract_request_audit_metadata(request)
     return service.update_source(
         db,
         source_id=source_id,
@@ -151,7 +139,15 @@ def trigger_admin_source_run(
     fetcher: Annotated[SafeFetcher, Depends(get_ingestion_fetcher)],
 ) -> SourceRunOut:
     """Execute a lock-protected manual ingestion run for an enabled source."""
-    ip, user_agent = _request_metadata(request)
+    enforce_rate_limit(
+        settings,
+        scope="admin_source_run",
+        subject_id=f"admin:{admin_user.id}",
+        max_requests=settings.rate_limit_admin_run_max_requests,
+        window_seconds=settings.rate_limit_admin_run_window_seconds,
+        message="Too many manual ingestion run requests.",
+    )
+    ip, user_agent = extract_request_audit_metadata(request)
     return service.trigger_source_run(
         db,
         source_id=source_id,
@@ -213,7 +209,7 @@ def approve_ingestion_submission(
     db: Annotated[Session, Depends(get_db)],
 ) -> SubmissionDetailOut:
     """Review, optionally edit, and publish a staged submission cleanly."""
-    ip, user_agent = _request_metadata(request)
+    ip, user_agent = extract_request_audit_metadata(request)
     return service.approve_submission(
         db,
         submission_id=submission_id,
@@ -233,7 +229,7 @@ def reject_ingestion_submission(
     db: Annotated[Session, Depends(get_db)],
 ) -> SubmissionDetailOut:
     """Reject a staged submission and any linked pending opportunity."""
-    ip, user_agent = _request_metadata(request)
+    ip, user_agent = extract_request_audit_metadata(request)
     return service.reject_submission(
         db,
         submission_id=submission_id,
@@ -256,7 +252,7 @@ def mark_ingestion_submission_duplicate(
     db: Annotated[Session, Depends(get_db)],
 ) -> SubmissionDetailOut:
     """Mark an ingested submission as duplicate of an existing opportunity."""
-    ip, user_agent = _request_metadata(request)
+    ip, user_agent = extract_request_audit_metadata(request)
     return service.mark_submission_duplicate(
         db,
         submission_id=submission_id,

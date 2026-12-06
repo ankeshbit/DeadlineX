@@ -32,6 +32,7 @@ import { Select } from "@/components/ui/select";
 import { queryKeys } from "@/lib/api";
 import { ApiError } from "@/lib/apiClient";
 import { formatDeadlineDisplay } from "@/lib/dates";
+import { toSafeExternalUrl } from "@/lib/utils";
 import { useAuth } from "@/providers/AuthProvider";
 import { useToast } from "@/providers/ToastProvider";
 import type { ApplicationStatus } from "@/types/api";
@@ -276,7 +277,7 @@ export function OpportunityDetailPage() {
             <div className="flex flex-wrap items-center gap-3 border-t border-border pt-4">
               <Button asChild>
                 <a
-                  href={opp.application_url}
+                  href={toSafeExternalUrl(opp.application_url) ?? "#"}
                   target="_blank"
                   rel="noopener noreferrer nofollow ugc"
                 >
@@ -333,7 +334,7 @@ export function OpportunityDetailPage() {
               )}
 
               <a
-                href={opp.source_url}
+                href={toSafeExternalUrl(opp.source_url) ?? "#"}
                 target="_blank"
                 rel="noopener noreferrer nofollow ugc"
                 className="text-xs font-medium text-muted-foreground hover:text-foreground hover:underline"

@@ -6,7 +6,7 @@ import json
 from typing import Any
 from urllib.parse import urljoin
 
-from app.ingestion.connectors.base import ConnectorConfigError, RawEntry
+from app.ingestion.connectors.base import ConnectorConfigError, RawEntry, validate_max_items_config
 
 
 def _extract_path(obj: Any, path: str | None) -> Any:
@@ -54,6 +54,7 @@ class JsonApiConnector:
     connector_key = "json_api_generic"
 
     def validate_config(self, config: dict[str, Any]) -> None:
+        validate_max_items_config(config, default=100)
         items_path = config.get("items_path")
         if items_path is not None and not isinstance(items_path, str):
             raise ConnectorConfigError("config.items_path must be a string path")
@@ -93,7 +94,7 @@ class JsonApiConnector:
             )
 
         fields: dict[str, str] = config["fields"]
-        max_items = int(config.get("max_items", 100))
+        max_items = validate_max_items_config(config, default=100)
         results: list[RawEntry] = []
 
         for item in raw_items[:max_items]:

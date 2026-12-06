@@ -123,6 +123,7 @@ def test_route_security_assignments_match_architecture() -> None:
     assert allow_public in route_deps[("GET", "/v1/filters/meta")]
     assert require_firebase_claims in route_deps[("POST", "/v1/auth/sync")]
     assert get_current_user in route_deps[("GET", "/v1/me")]
+    assert get_current_user in route_deps[("DELETE", "/v1/me")]
     assert get_current_user in route_deps[("GET", "/v1/me/profile")]
     assert get_current_user in route_deps[("PATCH", "/v1/me/profile")]
     assert get_current_user in route_deps[("GET", "/v1/me/onboarding")]

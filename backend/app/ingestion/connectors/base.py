@@ -10,6 +10,16 @@ class ConnectorConfigError(ValueError):
     """Raised when a source connector configuration mapping or selector is invalid."""
 
 
+def validate_max_items_config(config: dict[str, Any], *, default: int = 50) -> int:
+    """Validate optional config.max_items as a strict integer in [1, 200]."""
+    raw = config.get("max_items")
+    if raw is None:
+        return default
+    if isinstance(raw, bool) or not isinstance(raw, int) or raw < 1 or raw > 200:
+        raise ConnectorConfigError("config.max_items must be an integer between 1 and 200")
+    return int(raw)
+
+
 @dataclass(frozen=True, slots=True)
 class RawEntry:
     """Intermediate unnormalized entry emitted by a source connector."""

@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import Settings, get_settings
 from app.core.db import get_db
+from app.core.rate_limit import enforce_rate_limit, get_rate_limit_subject_key
 from app.core.security import get_optional_current_user
 from app.modules.opportunities.schemas import (
     OpportunityDetailOut,
@@ -52,6 +53,16 @@ def read_opportunities(
     cursor: Annotated[str | None, Query(max_length=2048)] = None,
 ) -> OpportunityPageOut:
     """Browse and filter verified, unexpired, non-archived opportunities."""
+    enforce_rate_limit(
+        settings,
+        scope="discovery_read",
+        subject_id=get_rate_limit_subject_key(
+            request, user_id=_optional_user.id if _optional_user is not None else None
+        ),
+        max_requests=settings.rate_limit_discovery_max_requests,
+        window_seconds=settings.rate_limit_discovery_window_seconds,
+        message="Too many discovery requests.",
+    )
     return list_public_opportunities(
         db,
         settings=settings,

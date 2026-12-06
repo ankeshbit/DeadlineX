@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from datetime import datetime
 from decimal import Decimal
 from typing import Any, Literal
@@ -25,6 +26,27 @@ _DEFAULT_CONNECTOR_BY_TYPE: dict[str, str] = {
     "api": "json_api_generic",
     "html": "html_selector",
 }
+
+
+def _validate_bounded_config(config: dict[str, Any]) -> dict[str, Any]:
+    def _check_depth(obj: Any, depth: int) -> None:
+        if depth > 6:
+            raise ValueError("config nesting depth must not exceed 6 levels")
+        if isinstance(obj, dict):
+            if len(obj) > 50:
+                raise ValueError("config objects must not exceed 50 keys")
+            for v in obj.values():
+                _check_depth(v, depth + 1)
+        elif isinstance(obj, list):
+            if len(obj) > 100:
+                raise ValueError("config lists must not exceed 100 items")
+            for item in obj:
+                _check_depth(item, depth + 1)
+
+    _check_depth(config, 1)
+    if len(json.dumps(config, default=str).encode("utf-8")) > 16384:
+        raise ValueError("config payload must not exceed 16384 bytes")
+    return config
 
 
 class SourceCreateIn(BaseModel):
@@ -59,6 +81,11 @@ class SourceCreateIn(BaseModel):
         if not cleaned or len(cleaned) > 2048:
             raise ValueError("base_url must be between 1 and 2048 characters")
         return cleaned
+
+    @field_validator("config")
+    @classmethod
+    def _validate_config_bounds(cls, value: dict[str, Any]) -> dict[str, Any]:
+        return _validate_bounded_config(value)
 
     @field_validator("terms_notes")
     @classmethod
@@ -114,6 +141,13 @@ class SourceUpdateIn(BaseModel):
         if not cleaned or len(cleaned) > 2048:
             raise ValueError("base_url must be between 1 and 2048 characters")
         return cleaned
+
+    @field_validator("config")
+    @classmethod
+    def _validate_config_bounds(cls, value: dict[str, Any] | None) -> dict[str, Any] | None:
+        if value is None:
+            return None
+        return _validate_bounded_config(value)
 
     @field_validator("terms_notes")
     @classmethod

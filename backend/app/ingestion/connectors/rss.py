@@ -8,7 +8,7 @@ from urllib.parse import urljoin
 
 import feedparser
 
-from app.ingestion.connectors.base import ConnectorConfigError, RawEntry
+from app.ingestion.connectors.base import ConnectorConfigError, RawEntry, validate_max_items_config
 
 
 def _coerce_str(value: object) -> str | None:
@@ -24,11 +24,7 @@ class RssConnector:
     connector_key = "rss_generic"
 
     def validate_config(self, config: dict[str, Any]) -> None:
-        max_items = config.get("max_items")
-        if max_items is not None and (
-            not isinstance(max_items, int) or max_items < 1 or max_items > 200
-        ):
-            raise ConnectorConfigError("config.max_items must be an integer between 1 and 200")
+        validate_max_items_config(config, default=50)
 
     def parse(
         self,

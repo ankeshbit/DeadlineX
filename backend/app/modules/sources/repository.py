@@ -67,19 +67,16 @@ def get_source_by_id(db: Session, *, source_id: UUID) -> OpportunitySource | Non
 def get_latest_runs_for_sources(
     db: Session, *, source_ids: list[UUID]
 ) -> dict[UUID, OpportunitySourceRun]:
-    """Batch-load the most recent run per source without N+1 queries."""
+    """Batch-load strictly the latest run per source via Postgres DISTINCT ON."""
     if not source_ids:
         return {}
     runs = db.scalars(
         select(OpportunitySourceRun)
+        .distinct(OpportunitySourceRun.source_id)
         .where(OpportunitySourceRun.source_id.in_(source_ids))
         .order_by(OpportunitySourceRun.source_id, OpportunitySourceRun.started_at.desc())
     ).all()
-    latest: dict[UUID, OpportunitySourceRun] = {}
-    for run in runs:
-        if run.source_id not in latest:
-            latest[run.source_id] = run
-    return latest
+    return {run.source_id: run for run in runs}
 
 
 def list_source_runs(

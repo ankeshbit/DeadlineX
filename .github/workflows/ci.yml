@@ -106,3 +106,15 @@ jobs:
 
       - name: Vite production build
         run: npm run build
+
+  docker:
+    name: Docker Compose & Production Image Check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate Docker Compose configuration
+        run: docker compose config -q
+
+      - name: Build production backend image
+        run: docker build -t deadlinex-backend-ci ./backend

@@ -104,9 +104,10 @@ Every domain module follows:
 
 ## 4. Security & Data Boundaries
 
-- **Auth Policy Enforcement:** Automated router-scan test verifies every registered FastAPI route declares an explicit security dependency (`get_current_user`, `get_optional_current_user`, `require_verified`, `require_admin`, or `allow_public`).
+- **Auth Policy Enforcement:** Automated router-scan test verifies every registered FastAPI route declares an explicit security dependency (`get_current_user`, `get_optional_current_user`, `require_verified`, `require_admin`, `require_firebase_claims` for `/v1/auth/sync`, or `allow_public`), and `DELETE /v1/me` implements `DEC-007` immediate hard erasure with rollback on identity-provider failure.
+- **Production Runtime Guards & Rate Limiting (`P3-02`):** `validate_runtime_settings` fails closed in `staging`/`production` for insecure secrets, emulator hosts, wildcard/localhost CORS, and unconfigured email providers; responses enforce baseline security headers, `MAX_REQUEST_BODY_BYTES` (`1 MiB`), and atomic Lua Redis fixed-window limits returning `429` + `Retry-After`.
 - **Ownership Enforcement:** Every `/v1/me/*` repository requires `user_id` from verified token and returns `404` (never `403`) on missing or non-owned IDs.
-- **XSS Prevention:** All scraped/external text stored and rendered as plain text (no `dangerouslySetInnerHTML`); external apply/source links carry `rel="noopener noreferrer nofollow ugc"` and `target="_blank"`.
+- **XSS Prevention:** All scraped/external text stored and rendered as plain text (no `dangerouslySetInnerHTML`); React renders inside a top-level `ErrorBoundary`; external links pass `toSafeExternalUrl()` (`http(s)` only) and carry `rel="noopener noreferrer nofollow ugc"` and `target="_blank"`.
 - **Audit Immutability:** App DB role (`app_rw`) granted `INSERT, SELECT` only on `audit_logs`.
 
 ## 6. Automated Ingestion Architecture (P1-09)

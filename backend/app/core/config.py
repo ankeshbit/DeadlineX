@@ -52,8 +52,19 @@ class Settings(BaseSettings):
     firebase_service_account_base64: str | None = None
 
     cursor_signing_secret: str = "replace-with-local-dev-cursor-secret"
+    max_request_body_bytes: int = Field(default=1_048_576, ge=4096, le=10_485_760)
     match_refresh_max_requests: int = Field(default=10, ge=1, le=200)
     match_refresh_window_seconds: int = Field(default=60, ge=1, le=3600)
+    rate_limit_auth_sync_max_requests: int = Field(default=30, ge=1, le=1000)
+    rate_limit_auth_sync_window_seconds: int = Field(default=60, ge=1, le=3600)
+    rate_limit_discovery_max_requests: int = Field(default=120, ge=1, le=5000)
+    rate_limit_discovery_window_seconds: int = Field(default=60, ge=1, le=3600)
+    rate_limit_reminders_write_max_requests: int = Field(default=30, ge=1, le=1000)
+    rate_limit_reminders_write_window_seconds: int = Field(default=60, ge=1, le=3600)
+    rate_limit_admin_run_max_requests: int = Field(default=20, ge=1, le=1000)
+    rate_limit_admin_run_window_seconds: int = Field(default=60, ge=1, le=3600)
+    rate_limit_account_delete_max_requests: int = Field(default=5, ge=1, le=100)
+    rate_limit_account_delete_window_seconds: int = Field(default=300, ge=1, le=3600)
 
     email_provider: Literal["smtp", "resend", "console"] = "smtp"
     smtp_host: str = "localhost"
@@ -142,3 +153,44 @@ class Settings(BaseSettings):
 def get_settings() -> Settings:
     """Return cached Settings instance."""
     return Settings()
+
+
+def validate_runtime_settings(settings: Settings) -> None:
+    """Fail closed when staging/production runs with insecure development defaults."""
+    origins = settings.cors_origin_list
+    if any(origin == "*" for origin in origins):
+        raise ValueError("CORS_ORIGINS cannot contain wildcard '*' when credentials are enabled")
+
+    if settings.app_env not in ("staging", "production"):
+        return
+
+    if not origins:
+        raise ValueError("CORS_ORIGINS must declare at least one trusted origin in staging/prod")
+
+    if settings.firebase_auth_emulator_host:
+        raise ValueError(
+            "FIREBASE_AUTH_EMULATOR_HOST must be unset/empty in staging and production"
+        )
+
+    if (
+        settings.cursor_signing_secret == "replace-with-local-dev-cursor-secret"
+        or len(settings.cursor_signing_secret.strip()) < 32
+    ):
+        raise ValueError(
+            "CURSOR_SIGNING_SECRET must be a strong secret (>= 32 chars) in staging/production"
+        )
+
+    if settings.email_provider == "resend" and not (
+        settings.resend_api_key and settings.resend_api_key.strip()
+    ):
+        raise ValueError("RESEND_API_KEY is required when EMAIL_PROVIDER=resend in staging/prod")
+
+    if settings.app_env == "production":
+        if settings.db_echo:
+            raise ValueError("DB_ECHO must be false in production")
+        if settings.firebase_project_id.strip() == "deadlinex-local":
+            raise ValueError(
+                "FIREBASE_PROJECT_ID must not use local emulator default in production"
+            )
+        if any(origin.startswith(("http://localhost", "http://127.0.0.1")) for origin in origins):
+            raise ValueError("CORS_ORIGINS cannot allow localhost origins in production")
