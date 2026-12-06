@@ -125,7 +125,11 @@ function computeStatusFromProfile(p: ProfileOut): ProfileOut {
   };
 }
 
-function setupMockFetch(initialProfile: ProfileOut, initialSettings?: SettingsOut) {
+function setupMockFetch(
+  initialProfile: ProfileOut,
+  initialSettings?: SettingsOut,
+  onExport?: (url: string, init?: RequestInit) => Promise<Response>,
+) {
   let currentProfile = computeStatusFromProfile(initialProfile);
   let currentSettings: SettingsOut = initialSettings ?? {
     timezone: "Asia/Kolkata",
@@ -238,6 +242,9 @@ function setupMockFetch(initialProfile: ProfileOut, initialSettings?: SettingsOu
         currentSettings = { ...currentSettings, ...body };
         return jsonResp(currentSettings);
       }
+    }
+    if (url.endsWith("/v1/me/export") && onExport) {
+      return onExport(url, init);
     }
     return jsonResp({ error: { code: "not_found", message: `Unhandled ${url}` } }, 404);
   });
@@ -440,5 +447,124 @@ describe("Onboarding wizard, Profile, and Settings pages", () => {
       expect(bodyStr).toContain('"timezone":"UTC"');
       expect(bodyStr).toContain('"email_digest_day":5');
     });
+  });
+
+  it("renders Download My Data, downloads JSON, prevents repeated clicks while loading, and shows errors", async () => {
+    const anchorClickSpy = vi
+      .spyOn(HTMLAnchorElement.prototype, "click")
+      .mockImplementation(() => {});
+    const createObjectUrlSpy = vi.fn(() => "blob:http://localhost/export-1");
+    const revokeObjectUrlSpy = vi.fn();
+    Object.defineProperty(URL, "createObjectURL", {
+      writable: true,
+      value: createObjectUrlSpy,
+    });
+    Object.defineProperty(URL, "revokeObjectURL", {
+      writable: true,
+      value: revokeObjectUrlSpy,
+    });
+
+    const pendingResolvers: Array<(res: Response) => void> = [];
+    let exportMode: "deferred" | "error" | "expired" = "deferred";
+    const exportSpy = vi.fn();
+
+    setupMockFetch(makeProfile(), undefined, async (url, init) => {
+      exportSpy(url, init);
+      if (exportMode === "error") {
+        return new Response(
+          JSON.stringify({
+            error: {
+              code: "rate_limited",
+              message: "Data export rate limit reached. Please try again later.",
+            },
+          }),
+          {
+            status: 429,
+            headers: { "Content-Type": "application/json", "Retry-After": "300" },
+          },
+        );
+      }
+      if (exportMode === "expired") {
+        return new Response(
+          JSON.stringify({
+            error: {
+              code: "invalid_token",
+              message: "Your session has expired. Please log in again.",
+            },
+          }),
+          { status: 401, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Promise<Response>((resolve) => {
+        pendingResolvers.push(resolve);
+      });
+    });
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const authClient = makeAuthClient();
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <ThemeProvider>
+          <ToastProvider>
+            <AuthProvider authClient={authClient} client={apiClient}>
+              <MemoryRouter initialEntries={["/settings"]}>
+                <Routes>
+                  <Route path="/settings" element={<SettingsPage />} />
+                </Routes>
+              </MemoryRouter>
+            </AuthProvider>
+          </ToastProvider>
+        </ThemeProvider>
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText(/Privacy & Data Export/i)).toBeInTheDocument();
+    const downloadBtn = screen.getByRole("button", { name: /Download My Data/i });
+    expect(downloadBtn).toBeEnabled();
+
+    // First click enters loading state and blocks rapid duplicate clicks
+    fireEvent.click(downloadBtn);
+    const loadingBtn = await screen.findByRole("button", { name: /Preparing export\.\.\./i });
+    expect(loadingBtn).toBeDisabled();
+    fireEvent.click(loadingBtn);
+    expect(exportSpy).toHaveBeenCalledTimes(1);
+
+    // Resolve deferred JSON export response
+    pendingResolvers.shift()?.(
+      new Response(JSON.stringify({ schema_version: "1.0.0" }), {
+        status: 200,
+        headers: {
+          "Content-Type": "application/json; charset=utf-8",
+          "Content-Disposition": 'attachment; filename="deadlinex-data-export-2026-12-06.json"',
+        },
+      }),
+    );
+
+    expect(
+      await screen.findByText(/Downloaded deadlinex-data-export-2026-12-06\.json\./i),
+    ).toBeInTheDocument();
+    expect(createObjectUrlSpy).toHaveBeenCalledTimes(1);
+    expect(anchorClickSpy).toHaveBeenCalledTimes(1);
+    expect(revokeObjectUrlSpy).toHaveBeenCalledWith("blob:http://localhost/export-1");
+
+    // Rate-limit error shows banner and re-enables button
+    exportMode = "error";
+    fireEvent.click(await screen.findByRole("button", { name: /Download My Data/i }));
+    const errorMatches = await screen.findAllByText(
+      /Data export rate limit reached\. Please try again later\./i,
+    );
+    expect(errorMatches.length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByRole("button", { name: /Download My Data/i })).toBeEnabled();
+
+    // Auth expiry (401 after refresh retry) triggers graceful session signOut via AuthProvider
+    exportMode = "expired";
+    fireEvent.click(screen.getByRole("button", { name: /Download My Data/i }));
+    await waitFor(() => {
+      expect(authClient.signOut).toHaveBeenCalled();
+    });
+    anchorClickSpy.mockRestore();
   });
 });

@@ -131,3 +131,13 @@ Every domain module follows:
 - **Frontend UI (`frontend/src/components/opportunities/ReportOpportunityDialog.tsx`, `frontend/src/pages/AdminReportsPage.tsx`):**
   - Opportunity cards and detail pages display non-alarming warning notices (`reported_warning`) when `verification_status === "reported"`; verified students can submit confirmation-gated reports via modal on `/opportunities/:id`.
   - Admin `/admin/reports` workspace exposes summary KPI counters, multi-filter queue + priority/newest/oldest sort, split detail investigation pane, inline listing correction form, and confirmation-gated `Confirm Expired`, `Confirm Duplicate`, `Confirm Scam & Hide`, and `Dismiss Report` actions.
+
+---
+
+## User Data Export & Privacy Controls (`P4-03`)
+
+- **Backend Module (`backend/app/modules/users/export.py`, `router.py`):**
+  - `GET /v1/me/export` requires `get_current_user` (`check_revoked=True`), enforces Redis fixed-window rate limiting (`RATE_LIMIT_DATA_EXPORT_MAX_REQUESTS`), reads strictly user-owned rows across `users`, `user_profiles`, `user_skills`, `notification_preferences`, `saved_opportunities`, `applications` + `application_status_history`, `reminders`, in-app `notifications`, and own `opportunity_reports` via bounded eager queries without mutating product state.
+  - Serializes `UserDataExportOut` (`schema_version = "1.0.0"`, UTC ISO 8601 timestamps, explicit `null` for unset fields) as an attachment (`Content-Disposition: attachment; filename="deadlinex-data-export-YYYY-MM-DD.json"`, `Cache-Control: no-store`) and appends a single PII-free `audit_logs` record (`user.data_exported`).
+- **Frontend UI (`frontend/src/pages/SettingsPage.tsx`, `frontend/src/lib/apiClient.ts`):**
+  - Adds `ApiClient.downloadFile` reusing token refresh and session-expiry (`401`) handling cleanly, paired with a **Privacy & Data Export** (`Download My Data`) card on `SettingsPage` featuring loading states, duplicate-click guards, error/rate-limit banners, and toast confirmation.

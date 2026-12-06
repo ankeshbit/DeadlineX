@@ -67,6 +67,8 @@ class Settings(BaseSettings):
     rate_limit_account_delete_window_seconds: int = Field(default=300, ge=1, le=3600)
     rate_limit_report_submit_max_requests: int = Field(default=10, ge=1, le=500)
     rate_limit_report_submit_window_seconds: int = Field(default=86400, ge=60, le=604800)
+    rate_limit_data_export_max_requests: int = Field(default=5, ge=1, le=200)
+    rate_limit_data_export_window_seconds: int = Field(default=3600, ge=60, le=86400)
 
     email_provider: Literal["smtp", "resend", "console"] = "smtp"
     smtp_host: str = "localhost"

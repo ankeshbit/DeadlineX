@@ -1,9 +1,10 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Plus, X } from "lucide-react";
+import { Download, Plus, ShieldCheck, X } from "lucide-react";
 
 import { AppShell } from "@/components/common/AppShell";
 import { ErrorState, FormErrorBanner, FormField, FormSectionSkeleton } from "@/components/common/StateViews";
+import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -50,6 +51,11 @@ export function SettingsPage() {
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [saveError, setSaveError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+
+  const exportInFlightRef = useRef(false);
+  const [downloadingExport, setDownloadingExport] = useState(false);
+  const [exportError, setExportError] = useState<string | null>(null);
+  const [exportSuccess, setExportSuccess] = useState<string | null>(null);
 
   const hydrate = (data: SettingsOut) => {
     setTimezone(data.timezone);
@@ -125,6 +131,51 @@ export function SettingsPage() {
       setSaveError(err instanceof ApiError ? err.message : "Could not save settings.");
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleDownloadData = async () => {
+    if (exportInFlightRef.current) {
+      return;
+    }
+    exportInFlightRef.current = true;
+    setDownloadingExport(true);
+    setExportError(null);
+    setExportSuccess(null);
+
+    try {
+      const { blob, filename } = await api.exportMyData();
+      if (typeof URL.createObjectURL === "function") {
+        const blobUrl = URL.createObjectURL(blob);
+        const anchor = document.createElement("a");
+        anchor.href = blobUrl;
+        anchor.download = filename;
+        anchor.style.display = "none";
+        document.body.appendChild(anchor);
+        anchor.click();
+        document.body.removeChild(anchor);
+        URL.revokeObjectURL(blobUrl);
+      }
+      setExportSuccess(`Downloaded ${filename}.`);
+      notify({
+        title: "Data export ready",
+        description: `Saved ${filename} to your device.`,
+        variant: "success",
+      });
+    } catch (err) {
+      const msg =
+        err instanceof ApiError
+          ? err.message
+          : "Could not export your data right now. Please try again.";
+      setExportError(msg);
+      notify({
+        title: "Data export failed",
+        description: msg,
+        variant: "danger",
+      });
+    } finally {
+      exportInFlightRef.current = false;
+      setDownloadingExport(false);
     }
   };
 
@@ -321,6 +372,45 @@ export function SettingsPage() {
             <div className="flex justify-end pt-2">
               <Button onClick={() => void handleSave()} disabled={saving}>
                 {saving ? "Saving settings..." : "Save settings"}
+              </Button>
+            </div>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2">
+              <ShieldCheck className="h-5 w-5 text-primary" />
+              Privacy &amp; Data Export
+            </CardTitle>
+            <CardDescription>
+              Download a portable JSON copy of the personal data stored in your DeadlineX account.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <p className="text-sm text-muted-foreground">
+              The exported <code className="rounded bg-muted px-1 py-0.5 text-xs">.json</code> file
+              includes your account summary, academic profile, skills and interests, notification and
+              reminder preferences, saved opportunities, application tracker history, scheduled
+              reminders, in-app notifications, and reports you submitted. It excludes authentication
+              secrets, moderator notes, and other users&apos; information.
+            </p>
+
+            {exportError && <FormErrorBanner message={exportError} />}
+            {exportSuccess && <Alert variant="success">{exportSuccess}</Alert>}
+
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+              <span className="text-xs text-muted-foreground">
+                Downloads as a versioned JSON document for your own records.
+              </span>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => void handleDownloadData()}
+                disabled={downloadingExport || saving}
+              >
+                <Download className="h-4 w-4" />
+                {downloadingExport ? "Preparing export..." : "Download My Data"}
               </Button>
             </div>
           </CardContent>

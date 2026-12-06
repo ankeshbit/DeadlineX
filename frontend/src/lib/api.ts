@@ -121,6 +121,11 @@ export function createDeadlineXApi(client: ApiClient) {
 
     getMe: (): Promise<MeOut> => client.request<MeOut>("/v1/me"),
 
+    exportMyData: (): Promise<{ blob: Blob; filename: string }> => {
+      const today = new Date().toISOString().slice(0, 10);
+      return client.downloadFile("/v1/me/export", `deadlinex-data-export-${today}.json`);
+    },
+
     getProfile: (): Promise<ProfileOut> => client.request<ProfileOut>("/v1/me/profile"),
 
     patchProfile: (payload: ProfilePatch): Promise<ProfileOut> =>

@@ -2,7 +2,7 @@
 
 Opportunity discovery, transparent eligibility matching, application tracking, and reliable deadline reminders for Indian college students.
 
-> **Current status:** Phase 3 Complete + `P4-01` (User Reporting, Opportunity Moderation & Trust System) implemented on `main`.
+> **Current status:** Phase 3 Complete + `P4-01` (Reporting & Moderation) and `P4-03` (User Data Export & Privacy Controls) implemented on `main`.
 
 ---
 
@@ -327,7 +327,7 @@ DeadlineX runs automated periodic workflows via **Celery** (`app/workers/celery_
 See [docs/PRODUCTION_READINESS_AUDIT.md](docs/PRODUCTION_READINESS_AUDIT.md) and [docs/LAUNCH_CHECKLIST.md](docs/LAUNCH_CHECKLIST.md):
 
 - **Startup Guards & Headers:** `validate_runtime_settings` enforces non-wildcard `CORS_ORIGINS`, strong `CURSOR_SIGNING_SECRET` (`>= 32` chars), disabled `FIREBASE_AUTH_EMULATOR_HOST`, and configured `RESEND_API_KEY` when `APP_ENV` is `staging`/`production`. API responses attach `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy`, `Permissions-Policy`, `Cache-Control: no-store` on sensitive paths, and `Strict-Transport-Security` in staging/production, while capping request bodies (`MAX_REQUEST_BODY_BYTES`, default `1 MiB`).
-- **Rate Limiting (`RATE_LIMIT_*`):** Atomic Lua Redis fixed-window limits with `429` + `Retry-After` protect `POST /v1/auth/sync`, discovery (`GET /v1/opportunities`, `GET /v1/skills`), `POST /v1/opportunities/{id}/reports`, `POST /v1/me/matches/refresh`, reminder writes, `POST /v1/admin/sources/{id}/run`, and `DELETE /v1/me`.
+- **Rate Limiting (`RATE_LIMIT_*`):** Atomic Lua Redis fixed-window limits with `429` + `Retry-After` protect `POST /v1/auth/sync`, discovery (`GET /v1/opportunities`, `GET /v1/skills`), `POST /v1/opportunities/{id}/reports`, `GET /v1/me/export`, `POST /v1/me/matches/refresh`, reminder writes, `POST /v1/admin/sources/{id}/run`, and `DELETE /v1/me`.
 - **SSRF Connect-Time IP Pinning:** `SafeFetcher` disables proxy env inheritance (`trust_env=False`), restricts web ports (`80, 443, 8080, 8443`), and pins resolved public IP literals inside `_SSRFPinnedNetworkBackend.connect_tcp()` while keeping TLS SNI validation intact.
 - **Account Deletion (`DELETE /v1/me`):** Implements `DEC-007` immediate hard erasure (explicit `"DELETE"` confirmation, `check_revoked=True`, Firebase token revocation & deletion before committing PostgreSQL cascade, PII-free `account_deleted` audit entry).
 - **Non-Root Production Image:** [backend/Dockerfile](backend/Dockerfile) runs as non-root `appuser` without `--reload` (kept only in local dev [docker-compose.yml](docker-compose.yml)).

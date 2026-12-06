@@ -206,7 +206,7 @@ export class ApiClient {
     });
   }
 
-  async request<T>(path: string, options: ApiRequestOptions = {}): Promise<T> {
+  private async fetchWithAuth(path: string, options: ApiRequestOptions = {}): Promise<Response> {
     const authMode = options.auth ?? "required";
     let token: string | null = null;
 
@@ -260,12 +260,37 @@ export class ApiClient {
       }
     }
 
+    return response;
+  }
+
+  async request<T>(path: string, options: ApiRequestOptions = {}): Promise<T> {
+    const response = await this.fetchWithAuth(path, options);
     const parsedBody = await parseResponseBody(response);
     if (!response.ok) {
       throw toApiError(response.status, parsedBody, response.headers.get("Retry-After"));
     }
 
     return parsedBody as T;
+  }
+
+  async downloadFile(
+    path: string,
+    defaultFilename: string,
+    options: ApiRequestOptions = {},
+  ): Promise<{ blob: Blob; filename: string }> {
+    const response = await this.fetchWithAuth(path, options);
+    if (!response.ok) {
+      const parsedBody = await parseResponseBody(response);
+      throw toApiError(response.status, parsedBody, response.headers.get("Retry-After"));
+    }
+
+    const disposition = response.headers.get("Content-Disposition") ?? "";
+    const match = /filename\*=UTF-8''([^;\n]+)|filename="?([^";\n]+)"?/i.exec(disposition);
+    const rawName = match?.[1] ? decodeURIComponent(match[1]) : match?.[2];
+    const safeFilename =
+      (rawName ?? defaultFilename).trim().split(/[\\/]/).pop() || defaultFilename;
+    const blob = await response.blob();
+    return { blob, filename: safeFilename };
   }
 }
 

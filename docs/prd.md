@@ -1272,10 +1272,10 @@ User
 400, 401
 GET
 /v1/me/export
-Export own data (JSON)
+Export own data as versioned JSON attachment (`schema_version: "1.0.0"`; rate-limited 5/hour)
 User
 —
-JSON document
+Versioned JSON download
 401, 429
 Student profile
 Method
@@ -2016,7 +2016,7 @@ Raw source payloads
 Backups
 Neon point-in-time restore window per plan; deleted data may persist in backups until the window passes (documented in the privacy policy)
 Data export
-GET /v1/me/export returns profile, saves, applications and reminders as JSON
+GET /v1/me/export returns a versioned read-only JSON download (`schema_version`, `generated_at`, `user`, `profile`, `preferences`, `skills`, `saved_opportunities`, `applications`, `reminders`, in-app `notifications`, and user-submitted `reports`), excluding Firebase UID/tokens, email diagnostics, moderation notes, and other users' data (see DEC-016).
 Privacy posture: minimum data (name, email, academic info, preferences). No sale of data. A privacy policy and terms must be published before the first external tester. India's DPDP Act 2023 considerations: obtain clear consent at sign-up, allow withdrawal/deletion, name a grievance contact, and avoid collecting data of children (the audience is 17+; require age confirmation at sign-up). This is not legal advice — confirm obligations with a qualified professional before scaling.
 18. Testing Strategy
 18.1 Pyramid and tooling

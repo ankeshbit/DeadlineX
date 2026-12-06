@@ -117,3 +117,14 @@ This log records all resolved ambiguities from `prd.md`, architectural defaults,
   2. Centralize active scam/report visibility predicates in `opportunities.models.active_scam_report_exists_expr()`, `ACTIVE_REPORT_STATUSES`, and `SCAM_REPORT_REASONS` (`{'fake_or_scam', 'scam'}`), and apply DEC-003 deterministically under a row lock (`SELECT ... FOR UPDATE`): any active scam report (`fake_or_scam`/`scam`) immediately hides the listing (`verification_status='reported'`), `1` non-scam active report leaves a verified listing `verified` while queueing it for admin review, and `>= 2` distinct non-scam active reporters transition `verification_status` to `'reported'` while keeping it visible with a non-alarming `reported_warning` notice.
   3. On scam confirmation (`opportunity_hidden` or scam report confirmation), set `verification_status='rejected'`, cancel scheduled future reminders, remove `user_opportunity_matches` entries, preserve `saved_opportunities`, `applications`, `opportunity_verifications`, and `audit_logs`, and send a best-effort in-app `system` notification to reporters without failing moderation if notification delivery errors.
   4. Duplicate opportunity merge and Admin Categories CRUD remain tracked separately after P4-01 reporting/moderation.
+
+---
+
+## DEC-016: P4-03 Synchronous Versioned User Data Export (`GET /v1/me/export`)
+
+- **Status:** Approved
+- **Context:** PRD §14.2 and §17.4 require self-service JSON export of a student's own data via `GET /v1/me/export`. Considerations included whether to offload generation to Celery/S3 vs synchronous response, what notifications/reports fields are privacy-safe, and how missing optional profile values should serialize.
+- **Decision:**
+  1. Implement `GET /v1/me/export` synchronously inside `app/modules/users/export.py` returning a pretty-printed UTF-8 JSON attachment (`Content-Disposition: attachment; filename="deadlinex-data-export-YYYY-MM-DD.json"`, `Cache-Control: no-store`) adhering to `schema_version = "1.0.0"`, explicit UTC ISO 8601 timestamps, and explicit `null` values where optional database fields are unset (never inventing defaults for missing profile fields).
+  2. Enforce strict database-level `user_id` ownership using bounded eager-loaded queries (zero N+1 queries and zero mutations to profiles, applications, reminders, or notifications), and append one minimal PII-free `audit_logs` record (`action="user.data_exported"`, `after={"schema_version": "1.0.0"}`).
+  3. Exclude sensitive internals and third-party data: omit `firebase_uid`, tokens/secrets, email-channel diagnostic records (`last_error`, `provider_message_id`, `dedupe_key`), `applications.history.actor_user_id`, opportunity internal scoring/creator metadata, report moderation `admin_notes`/`assigned_admin_id`/`resolved_by`, and any other users' records. Protect the endpoint with Redis fixed-window rate limiting (`RATE_LIMIT_DATA_EXPORT_MAX_REQUESTS=5` per `3600` seconds).
