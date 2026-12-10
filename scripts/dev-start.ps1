@@ -33,8 +33,12 @@ try {
     Assert-CommandExists -Name "node" -HelpMessage "Install Node.js 20+ (LTS) for the Vite frontend."
     Assert-CommandExists -Name "npm" -HelpMessage "Install Node.js 20+ (includes npm)."
 
-    $null = docker info 2>$null
-    if ($LASTEXITCODE -ne 0) {
+    $prevPref = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    $null = docker info 2>&1
+    $dockerOk = ($LASTEXITCODE -eq 0)
+    $ErrorActionPreference = $prevPref
+    if (-not $dockerOk) {
         Write-Host "[ERROR] Docker daemon is not running. Start Docker Desktop and wait for Engine Ready, then retry." -ForegroundColor Red
         exit 1
     }
@@ -129,8 +133,19 @@ try {
         exit 0
     }
 
+    $staleConns = Get-NetTCPConnection -LocalPort 5173 -State Listen -ErrorAction SilentlyContinue
+    if ($staleConns) {
+        $stalePids = $staleConns | Select-Object -ExpandProperty OwningProcess -Unique
+        foreach ($procId in $stalePids) {
+            if ($procId -gt 0) {
+                Write-Host "[INFO] Stopping stale listener on port 5173 (PID $procId)..." -ForegroundColor Yellow
+                Stop-Process -Id $procId -Force -ErrorAction SilentlyContinue
+            }
+        }
+    }
+
     Write-Host "[INFO] Starting Vite frontend dev server on http://localhost:5173 (Ctrl+C to stop frontend)..." -ForegroundColor Cyan
-    npm --prefix (Join-Path $RepoRoot "frontend") run dev -- --port 5173
+    npm --prefix (Join-Path $RepoRoot "frontend") run dev
     exit $LASTEXITCODE
 } finally {
     Pop-Location

@@ -11,8 +11,19 @@ Push-Location $RepoRoot
 
 function Test-HttpEndpoint {
     param([string]$Label, [string]$Url)
+    $curlCmd = Get-Command "curl.exe" -ErrorAction SilentlyContinue
+    if ($curlCmd) {
+        $statusCode = & $curlCmd.Source -sS -o NUL -w "%{http_code}" --max-time 4 $Url 2>&1
+        if ($LASTEXITCODE -eq 0 -and ($statusCode -match '^[23]\d\d$')) {
+            Write-Host ("[OK]   {0,-28} {1} (HTTP {2})" -f $Label, $Url, $statusCode) -ForegroundColor Green
+            return $true
+        }
+        $detail = if ($statusCode) { "HTTP/curl output: $statusCode" } else { "request failed (exit $LASTEXITCODE)" }
+        Write-Host ("[DOWN] {0,-28} {1} ({2})" -f $Label, $Url, $detail) -ForegroundColor Red
+        return $false
+    }
     try {
-        $resp = Invoke-WebRequest -Uri $Url -TimeoutSec 4 -UseBasicParsing
+        $resp = Invoke-WebRequest -Uri $Url -TimeoutSec 4 -UseBasicParsing -Headers @{ Connection = "close" }
         Write-Host ("[OK]   {0,-28} {1} (HTTP {2})" -f $Label, $Url, $resp.StatusCode) -ForegroundColor Green
         return $true
     } catch {

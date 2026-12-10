@@ -91,6 +91,22 @@ def get_redis_checker() -> Callable[[Settings], bool]:
 
 
 @router.get(
+    "/",
+    include_in_schema=False,
+    status_code=status.HTTP_200_OK,
+    dependencies=[Depends(allow_public)],
+)
+def api_root(settings: Annotated[Settings, Depends(get_settings)]) -> dict[str, str | None]:
+    """Minimal root endpoint so visiting the API base URL returns helpful status."""
+    return {
+        "status": "ok",
+        "service": "deadlinex-api",
+        "health": "/healthz",
+        "docs": "/docs" if settings.app_env != "production" else None,
+    }
+
+
+@router.get(
     "/healthz",
     response_model=HealthResponse,
     status_code=status.HTTP_200_OK,

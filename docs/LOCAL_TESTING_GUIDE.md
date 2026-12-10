@@ -140,6 +140,7 @@ Running `.\scripts\dev-start.ps1` (or `docker compose exec -T backend python -m 
 
 ## 9. Troubleshooting Common Windows 11 Issues
 
+- **`This localhost page can’t be found` on `http://localhost:5173`:** Run `.\scripts\dev-start.ps1` (or `npm --prefix frontend run dev` without `-- --port 5173`, which Windows PowerShell 5.1 misparses into `vite 5173`). If a stale Vite process is bound to port `5173`, `.\scripts\dev-start.ps1` clears it automatically.
 - **`Docker daemon is not running`:** Launch **Docker Desktop**, wait until the whale icon shows *Engine running*, then re-run `.\scripts\dev-start.ps1`.
 - **Port conflict (`5432`, `6379`, `8000`, `9099`, `4000`, `8025`, or `5173` already in use):** Stop conflicting local Postgres/Redis/Node services or run `.\scripts\dev-stop.ps1` first.
 - **`demo-seed` refuses to run with non-local DB host error:** Run via Docker (`docker compose exec -T backend python -m app.cli demo-seed`) or point `DATABASE_URL` in `.env` at `localhost:5432/deadlinex`.
