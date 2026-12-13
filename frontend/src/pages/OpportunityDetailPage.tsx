@@ -221,16 +221,31 @@ export function OpportunityDetailPage() {
                 <p className="text-xs font-medium uppercase text-muted-foreground">Deadline</p>
                 <p className="flex items-center gap-1.5 font-medium">
                   <CalendarClock className="h-4 w-4 text-primary" />
-                  {formatDeadlineDisplay(opp.deadline_at, opp.deadline_has_time, userTimezone)}
+                  {formatDeadlineDisplay(
+                    opp.deadline_at,
+                    opp.deadline_has_time,
+                    userTimezone,
+                    opp.is_rolling,
+                  )}
                 </p>
               </div>
               <div className="space-y-1">
                 <p className="text-xs font-medium uppercase text-muted-foreground">
-                  Location &amp; Mode
+                  Location, Region &amp; Mode
                 </p>
-                <p className="flex items-center gap-1.5">
+                <p className="flex flex-wrap items-center gap-1.5">
                   <MapPin className="h-4 w-4 text-muted-foreground" />
                   <span>{opp.location ?? "Not specified"}</span>
+                  {opp.geographic_scope && (
+                    <span className="text-muted-foreground">
+                      ·{" "}
+                      {opp.geographic_scope === "india"
+                        ? "India"
+                        : opp.geographic_scope === "global"
+                          ? "Global (Online)"
+                          : opp.country || "International"}
+                    </span>
+                  )}
                   {opp.work_mode && (
                     <span className="capitalize text-muted-foreground">({opp.work_mode})</span>
                   )}
@@ -244,22 +259,53 @@ export function OpportunityDetailPage() {
                   <p>{opp.compensation_text}</p>
                 </div>
               )}
-              {opp.last_verified_at && (
+              {(opp.last_checked_at || opp.last_verified_at) && (
                 <div className="space-y-1">
                   <p className="text-xs font-medium uppercase text-muted-foreground">
-                    Last verified
+                    Verification Status
                   </p>
-                  <p>{formatDeadlineDisplay(opp.last_verified_at, true, userTimezone)}</p>
+                  <p>
+                    {opp.last_checked_at
+                      ? `Verified ${formatDeadlineDisplay(opp.last_checked_at, true, userTimezone)}`
+                      : `Published ${formatDeadlineDisplay(opp.last_verified_at, true, userTimezone)}`}
+                    {" · "}
+                    <span className="text-xs text-muted-foreground">
+                      {opp.link_status === "ok"
+                        ? "Official link checked"
+                        : "Link not independently verified"}
+                    </span>
+                  </p>
+                </div>
+              )}
+              {(opp.source_name || opp.source_url) && (
+                <div className="space-y-1 sm:col-span-2">
+                  <p className="text-xs font-medium uppercase text-muted-foreground">
+                    Source attribution
+                  </p>
+                  <p className="text-xs text-muted-foreground">
+                    {opp.source_name ? (
+                      <span className="font-medium text-foreground">{opp.source_name}</span>
+                    ) : (
+                      <span>Official listing source</span>
+                    )}
+                    {opp.last_checked_at && (
+                      <span>
+                        {" · Last verified "}
+                        {formatDeadlineDisplay(opp.last_checked_at, true, userTimezone)}
+                      </span>
+                    )}
+                  </p>
                 </div>
               )}
             </div>
 
-            {opp.eligibility_summary && (
-              <div className="space-y-1.5">
-                <h2 className="text-sm font-semibold">Official Eligibility Summary</h2>
-                <p className="text-sm text-muted-foreground">{opp.eligibility_summary}</p>
-              </div>
-            )}
+            <div className="space-y-1.5">
+              <h2 className="text-sm font-semibold">Official Eligibility Summary</h2>
+              <p className="text-sm text-muted-foreground">
+                {opp.eligibility_summary ??
+                  "Eligibility information unavailable — confirm criteria on the official application page."}
+              </p>
+            </div>
 
             {opp.description && (
               <div className="space-y-1.5">

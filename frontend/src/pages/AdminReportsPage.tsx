@@ -174,6 +174,8 @@ export function AdminReportsPage() {
     setSubmitting(true);
     try {
       const opp = detail.opportunity_detail;
+      const initialDeadlineDate = toIstDateInputValue(opp.deadline_at);
+      const trimmedDeadline = corrDeadlineDate.trim();
       const correction: OpportunityUpdateIn = {
         version: opp.version,
         organization: corrOrganization.trim() || opp.organization,
@@ -183,8 +185,8 @@ export function AdminReportsPage() {
         work_mode: corrWorkMode || null,
         description: corrDescription.trim() || null,
       };
-      if (corrDeadlineDate.trim()) {
-        correction.deadline_date = corrDeadlineDate.trim();
+      if (trimmedDeadline && !(opp.deadline_has_time && trimmedDeadline === initialDeadlineDate)) {
+        correction.deadline_date = trimmedDeadline;
       }
       await api.resolveAdminReport(detail.id, {
         resolution: "opportunity_corrected",
@@ -305,14 +307,14 @@ export function AdminReportsPage() {
         )}
 
         <Card>
-          <CardContent className="grid gap-3 pt-6 sm:grid-cols-2 lg:grid-cols-6">
+          <CardContent className="grid gap-3 pt-6 sm:grid-cols-2 lg:grid-cols-4">
             <form
               onSubmit={(e) => {
                 e.preventDefault();
                 setOffset(0);
                 setAppliedSearch(searchInput.trim());
               }}
-              className="flex gap-2 sm:col-span-2"
+              className="flex min-w-0 gap-2 sm:col-span-2"
             >
               <Input
                 aria-label="Search reports by opportunity or organization"
@@ -369,10 +371,11 @@ export function AdminReportsPage() {
               <option value="oldest">Oldest first</option>
             </Select>
 
-            <div className="flex gap-2">
+            <div className="grid min-w-0 grid-cols-2 gap-2 sm:col-span-2 lg:col-span-1">
               <Input
                 aria-label="From date"
                 type="date"
+                className="min-w-0"
                 value={dateFrom}
                 onChange={(e) => {
                   setOffset(0);
@@ -382,6 +385,7 @@ export function AdminReportsPage() {
               <Input
                 aria-label="To date"
                 type="date"
+                className="min-w-0"
                 value={dateTo}
                 onChange={(e) => {
                   setOffset(0);

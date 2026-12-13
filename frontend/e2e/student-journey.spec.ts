@@ -120,7 +120,8 @@ test.describe("DeadlineX End-to-End Browser Workflows", () => {
     });
 
     await page.getByRole("button", { name: "Log out" }).first().click();
-    await page.goto("/login");
+    await expect(page).toHaveURL(/\/login/);
+    await expect(page.locator("#login-email")).toBeVisible();
     await page.locator("#login-email").fill(STUDENT_EMAIL);
     await page.locator("#login-password").fill(PASSWORD);
     await page.getByRole("button", { name: "Log in" }).click();
@@ -174,7 +175,8 @@ test.describe("DeadlineX End-to-End Browser Workflows", () => {
 
     // 7. Admin login -> moderation queue -> analytics -> audit logs
     await page.getByRole("button", { name: "Log out" }).first().click();
-    await page.goto("/login");
+    await expect(page).toHaveURL(/\/login/);
+    await expect(page.locator("#login-email")).toBeVisible();
     await page.locator("#login-email").fill(ADMIN_EMAIL);
     await page.locator("#login-password").fill(PASSWORD);
     await page.getByRole("button", { name: "Log in" }).click();
@@ -202,7 +204,8 @@ test.describe("DeadlineX End-to-End Browser Workflows", () => {
 
     // 8. Student returns to Settings and deletes disposable account via UI
     await page.getByRole("button", { name: "Log out" }).first().click();
-    await page.goto("/login");
+    await expect(page).toHaveURL(/\/login/);
+    await expect(page.locator("#login-email")).toBeVisible();
     await page.locator("#login-email").fill(STUDENT_EMAIL);
     await page.locator("#login-password").fill(PASSWORD);
     await page.getByRole("button", { name: "Log in" }).click();

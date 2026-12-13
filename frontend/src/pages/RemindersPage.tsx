@@ -80,6 +80,8 @@ export function RemindersPage() {
   const [actionError, setActionError] = useState<string | null>(null);
   const [savingPrefs, setSavingPrefs] = useState(false);
   const [reconciling, setReconciling] = useState(false);
+  const [creatingCustom, setCreatingCustom] = useState(false);
+  const [markingAllRead, setMarkingAllRead] = useState(false);
   const [cancellingId, setCancellingId] = useState<string | null>(null);
 
   const prefsQuery = useQuery({
@@ -184,6 +186,7 @@ export function RemindersPage() {
       return;
     }
     setActionError(null);
+    setCreatingCustom(true);
     try {
       await api.createMyReminder({
         opportunity_id: customOppId,
@@ -193,6 +196,8 @@ export function RemindersPage() {
       notify({ title: "Custom reminder scheduled.", variant: "success" });
     } catch (err) {
       setActionError(err instanceof ApiError ? err.message : "Could not schedule reminder.");
+    } finally {
+      setCreatingCustom(false);
     }
   };
 
@@ -229,8 +234,17 @@ export function RemindersPage() {
   };
 
   const handleMarkAllRead = async () => {
-    await api.markAllNotificationsRead();
-    await invalidateAll();
+    setActionError(null);
+    setMarkingAllRead(true);
+    try {
+      await api.markAllNotificationsRead();
+      await invalidateAll();
+      notify({ title: "All notifications marked as read.", variant: "success" });
+    } catch (err) {
+      setActionError(err instanceof ApiError ? err.message : "Could not update notifications.");
+    } finally {
+      setMarkingAllRead(false);
+    }
   };
 
   return (
@@ -335,6 +349,9 @@ export function RemindersPage() {
                         value={timezone}
                         onChange={(e) => setTimezone(e.target.value)}
                       >
+                        {!COMMON_TIMEZONES.includes(timezone) && (
+                          <option value={timezone}>{timezone}</option>
+                        )}
                         {COMMON_TIMEZONES.map((tz) => (
                           <option key={tz} value={tz}>
                             {tz}
@@ -404,9 +421,9 @@ export function RemindersPage() {
                       onChange={(e) => setCustomOffsetMinutes(e.target.value)}
                     />
                   </div>
-                  <Button type="submit" size="sm" variant="secondary">
+                  <Button type="submit" size="sm" variant="secondary" disabled={creatingCustom}>
                     <Plus className="h-3.5 w-3.5" />
-                    Schedule custom reminder
+                    {creatingCustom ? "Scheduling..." : "Schedule custom reminder"}
                   </Button>
                 </form>
               </CardContent>
@@ -537,10 +554,11 @@ export function RemindersPage() {
                   <Button
                     size="sm"
                     variant="outline"
+                    disabled={markingAllRead}
                     onClick={() => void handleMarkAllRead()}
                   >
                     <CheckCheck className="h-3.5 w-3.5" />
-                    Mark all read
+                    {markingAllRead ? "Updating..." : "Mark all read"}
                   </Button>
                 )}
               </CardHeader>

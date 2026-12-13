@@ -466,4 +466,81 @@ describe("Calendar, Deadlines & Reminders UI", () => {
     expect(await screen.findByText("Unable to load calendar")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Retry|Try again/i })).toBeInTheDocument();
   });
+
+  it("preserves non-preset timezone in RemindersPage and shows error when mark-all-read fails", async () => {
+    const prefs: ReminderPreferencesOut = {
+      reminders_enabled: true,
+      email_enabled: true,
+      in_app_enabled: true,
+      deadline_changed_email_enabled: true,
+      deadline_changed_in_app_enabled: true,
+      timezone: "America/Los_Angeles",
+      reminder_defaults: [1440],
+      remind_saved_opportunities: true,
+      remind_tracked_applications: true,
+    };
+    const notifs: NotificationListOut = {
+      items: [
+        {
+          id: "ffffffff-ffff-ffff-ffff-ffffffffffff",
+          type: "deadline_reminder",
+          title: "Reminder Alert",
+          body: "Check deadline today.",
+          data: { opportunity_id: DATE_ONLY_ITEM.opportunity_id },
+          channel: "in_app",
+          status: "sent",
+          attempts: 1,
+          next_retry_at: null,
+          provider_message_id: null,
+          last_error: null,
+          scheduled_for: "2026-12-06T09:00:00Z",
+          read_at: null,
+          sent_at: "2026-12-06T09:00:00Z",
+          created_at: "2026-12-06T09:00:00Z",
+        },
+      ],
+      total: 1,
+      unread_count: 1,
+      limit: 20,
+      offset: 0,
+    };
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url.endsWith("/v1/auth/sync")) {
+        return jsonResp({
+          id: STUDENT_ME.id,
+          email: STUDENT_ME.email,
+          email_verified: true,
+          role: "student",
+          onboarding_completed: true,
+        });
+      }
+      if (url.endsWith("/v1/me")) return jsonResp(STUDENT_ME);
+      if (url.endsWith("/v1/me/reminders/preferences")) return jsonResp(prefs);
+      if (url.includes("/v1/me/reminders")) {
+        return jsonResp({ items: [], total: 0, limit: 50, offset: 0 });
+      }
+      if (url.includes("/v1/me/deadlines")) {
+        return jsonResp({ items: [], total: 0, limit: 50, offset: 0, timezone: "America/Los_Angeles" });
+      }
+      if (url.endsWith("/v1/me/notifications/read-all") && method === "POST") {
+        return jsonResp({ error: { code: "internal", message: "Could not mark notifications read" } }, 500);
+      }
+      if (url.includes("/v1/me/notifications")) {
+        return jsonResp(notifs);
+      }
+      return jsonResp({ error: { code: "not_found", message: url } }, 404);
+    });
+
+    renderPage(fetchMock as unknown as typeof fetch, "/reminders");
+    const tzSelect = (await screen.findByLabelText("Timezone")) as HTMLSelectElement;
+    await waitFor(() => {
+      expect(tzSelect.value).toBe("America/Los_Angeles");
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Mark all read" }));
+    expect(await screen.findByText("Could not mark notifications read")).toBeInTheDocument();
+  });
 });

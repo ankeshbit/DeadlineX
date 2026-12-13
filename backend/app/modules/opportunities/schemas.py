@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from app.core.time import date_only_to_ist_eod_utc
 
 WORK_MODE_VALUES: tuple[str, ...] = ("remote", "onsite", "hybrid")
+GEOGRAPHIC_SCOPE_VALUES: tuple[str, ...] = ("india", "global", "international")
 VERIFICATION_STATUS_VALUES: tuple[str, ...] = (
     "pending_verification",
     "verified",
@@ -23,6 +24,7 @@ VERIFICATION_STATUS_VALUES: tuple[str, ...] = (
 OPPORTUNITY_SORT_VALUES: tuple[str, ...] = ("newest", "deadline", "relevance")
 
 WorkModeLiteral = Literal["remote", "onsite", "hybrid"]
+GeographicScopeLiteral = Literal["india", "global", "international"]
 VerificationStatusLiteral = Literal[
     "pending_verification",
     "verified",
@@ -148,6 +150,8 @@ class OpportunityCardOut(BaseModel):
     is_expired: bool
     is_rolling: bool
     location: str | None
+    country: str | None = None
+    geographic_scope: GeographicScopeLiteral | None = None
     work_mode: WorkModeLiteral | None
     eligibility_summary: str | None
     verification_status: VerificationStatusLiteral
@@ -179,6 +183,8 @@ class OpportunityDetailOut(OpportunityCardOut):
     attributes: dict[str, Any]
     application_url: str
     source_url: str
+    source_name: str | None = None
+    last_checked_at: datetime | None = None
     link_status: Literal["ok", "broken", "unchecked"]
     version: int
     created_at: datetime
@@ -202,6 +208,8 @@ class AdminOpportunityOut(BaseModel):
     deadline_has_time: bool
     is_rolling: bool
     location: str | None
+    country: str | None = None
+    geographic_scope: GeographicScopeLiteral | None = None
     work_mode: WorkModeLiteral | None
     compensation_text: str | None
     attributes: dict[str, Any]
@@ -349,6 +357,8 @@ class OpportunityUpdateIn(BaseModel):
     deadline_has_time: bool | None = None
     is_rolling: bool | None = None
     location: str | None = None
+    country: str | None = None
+    geographic_scope: GeographicScopeLiteral | None = None
     work_mode: WorkModeLiteral | None = None
     compensation_text: str | None = None
     attributes: dict[str, Any] | None = None
@@ -412,6 +422,11 @@ class OpportunityUpdateIn(BaseModel):
     @classmethod
     def _validate_location(cls, value: str | None) -> str | None:
         return _normalize_optional_text(value, field_name="location", max_length=160)
+
+    @field_validator("country")
+    @classmethod
+    def _validate_country(cls, value: str | None) -> str | None:
+        return _normalize_optional_text(value, field_name="country", max_length=80)
 
     @field_validator("compensation_text")
     @classmethod

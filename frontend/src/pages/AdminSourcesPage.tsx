@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link } from "react-router-dom";
 import {
   CheckCircle2,
   Database,
@@ -154,6 +155,12 @@ export function AdminSourcesPage() {
     queryFn: () => api.listAdminSources(listParams),
   });
 
+  const pendingSubmissionsQuery = useQuery({
+    queryKey: queryKeys.adminSubmissions({ status: "pending", limit: 1, offset: 0 }),
+    queryFn: () => api.listAdminSubmissions({ status: "pending", limit: 1, offset: 0 }),
+    retry: false,
+  });
+
   const detailQuery = useQuery({
     queryKey: queryKeys.adminSourceDetail(selectedSourceId ?? ""),
     queryFn: () => api.getAdminSourceDetail(selectedSourceId ?? ""),
@@ -216,12 +223,12 @@ export function AdminSourcesPage() {
 
     const fetchInterval = Number(form.fetch_interval_minutes);
     const rateLimit = Number(form.rate_limit_per_minute);
-    if (!Number.isFinite(fetchInterval) || fetchInterval < 60) {
-      setFormError("Fetch interval must be at least 60 minutes.");
+    if (!Number.isInteger(fetchInterval) || fetchInterval < 60 || fetchInterval > 10080) {
+      setFormError("Fetch interval must be a whole number between 60 and 10080 minutes.");
       return;
     }
-    if (!Number.isFinite(rateLimit) || rateLimit < 1) {
-      setFormError("Rate limit must be at least 1 request per minute.");
+    if (!Number.isInteger(rateLimit) || rateLimit < 1 || rateLimit > 120) {
+      setFormError("Rate limit must be a whole number between 1 and 120 requests per minute.");
       return;
     }
 
@@ -311,6 +318,27 @@ export function AdminSourcesPage() {
   };
 
   const activeSource = detailQuery.data;
+  const sourceItems = sourcesQuery.data?.items ?? [];
+  const enabledSourcesCount = sourceItems.filter((s) => s.enabled).length;
+  const failingSourcesCount = sourceItems.filter((s) => s.consecutive_failures > 0).length;
+  const latestSuccessAt = sourceItems
+    .map((s) => s.last_success_at)
+    .filter((v): v is string => Boolean(v))
+    .sort()
+    .at(-1);
+  const runYieldTotals = sourceItems.reduce(
+    (acc, src) => {
+      if (src.latest_run) {
+        acc.found += src.latest_run.items_found;
+        acc.new += src.latest_run.items_new;
+        acc.changed += src.latest_run.items_changed;
+        acc.dupes += src.latest_run.duplicates_detected;
+        acc.rejected += src.latest_run.items_rejected;
+      }
+      return acc;
+    },
+    { found: 0, new: 0, changed: 0, dupes: 0, rejected: 0 },
+  );
 
   return (
     <AppShell>
@@ -332,6 +360,60 @@ export function AdminSourcesPage() {
             <Plus className="h-4 w-4" />
             New source
           </Button>
+        </div>
+
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <Card>
+            <CardContent className="space-y-1 pt-4">
+              <p className="text-xs text-muted-foreground">Active Sources</p>
+              <p className="text-xl font-semibold">
+                {enabledSourcesCount} / {sourcesQuery.data?.total ?? sourceItems.length}
+              </p>
+              <p className="text-xs text-muted-foreground">
+                {failingSourcesCount} with active failures
+              </p>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardContent className="space-y-1 pt-4">
+              <p className="text-xs text-muted-foreground">Pending Verification</p>
+              <p className="text-xl font-semibold">
+                {pendingSubmissionsQuery.data?.total ?? "—"}
+              </p>
+              <Link
+                to="/admin/ingestion"
+                className="inline-block text-xs font-medium text-primary hover:underline"
+              >
+                Open review queue →
+              </Link>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardContent className="space-y-1 pt-4">
+              <p className="text-xs text-muted-foreground">Latest Sync Totals</p>
+              <p className="text-sm font-semibold">
+                {runYieldTotals.found} fetched · {runYieldTotals.new} new
+              </p>
+              <p className="text-xs text-muted-foreground">
+                {runYieldTotals.changed} upd · {runYieldTotals.dupes} dupes ·{" "}
+                {runYieldTotals.rejected} rej
+              </p>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardContent className="space-y-1 pt-4">
+              <p className="text-xs text-muted-foreground">Last Successful Sync</p>
+              <p className="text-sm font-semibold">
+                {latestSuccessAt ? formatDateTime(latestSuccessAt) : "Never"}
+              </p>
+              <p className="text-xs text-muted-foreground">
+                {failingSourcesCount > 0 ? "Check source run errors below" : "All polled cleanly"}
+              </p>
+            </CardContent>
+          </Card>
         </div>
 
         <Card>
@@ -455,13 +537,28 @@ export function AdminSourcesPage() {
                       </button>
 
                       <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs text-muted-foreground">
-                        <span>Failures: {src.consecutive_failures}</span>
+                        <span>
+                          Failures: {src.consecutive_failures} · Sync:{" "}
+                          {src.last_success_at ? formatDateTime(src.last_success_at) : "Never"}
+                        </span>
                         {src.latest_run && (
                           <Badge variant={runStatusVariant(src.latest_run.status)}>
                             Last run: {src.latest_run.status}
                           </Badge>
                         )}
                       </div>
+                      {src.latest_run && (
+                        <p className="text-[11px] text-muted-foreground">
+                          Fetched {src.latest_run.items_found} · New {src.latest_run.items_new} · Upd{" "}
+                          {src.latest_run.items_changed} · Dupes{" "}
+                          {src.latest_run.duplicates_detected} · Rej {src.latest_run.items_rejected}
+                        </p>
+                      )}
+                      {src.latest_run?.error_message && (
+                        <p className="truncate text-[11px] text-destructive">
+                          Error: {src.latest_run.error_message}
+                        </p>
+                      )}
 
                       <div className="flex flex-wrap gap-2 pt-1">
                         <Button
@@ -734,6 +831,12 @@ export function AdminSourcesPage() {
                         : "Never"}
                     </div>
                     <div>
+                      <span className="text-muted-foreground">Last failure:</span>{" "}
+                      {activeSource.last_failure_at
+                        ? formatDateTime(activeSource.last_failure_at)
+                        : "None"}
+                    </div>
+                    <div>
                       <span className="text-muted-foreground">Consecutive failures:</span>{" "}
                       {activeSource.consecutive_failures}
                     </div>
@@ -770,7 +873,9 @@ export function AdminSourcesPage() {
                           <div className="flex flex-wrap gap-4 text-muted-foreground">
                             <span>HTTP: {run.http_status ?? "—"}</span>
                             <span>Found: {run.items_found}</span>
+                            <span>Parsed: {run.items_parsed}</span>
                             <span>New: {run.items_new}</span>
+                            <span>Updated: {run.items_changed}</span>
                             <span>Duplicates: {run.duplicates_detected}</span>
                             <span>Rejected: {run.items_rejected}</span>
                           </div>

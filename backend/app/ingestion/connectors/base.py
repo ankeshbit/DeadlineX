@@ -37,8 +37,13 @@ class RawEntry:
     published_at_raw: str | None = None
     eligibility_raw: str | None = None
     location: str | None = None
+    country_raw: str | None = None
+    state_raw: str | None = None
+    city_raw: str | None = None
     work_mode_raw: str | None = None
     compensation_text: str | None = None
+    event_starts_at_raw: str | None = None
+    event_ends_at_raw: str | None = None
     application_url: str | None = None
     contact_info: str | None = None
     skills_raw: list[str] = field(default_factory=list)

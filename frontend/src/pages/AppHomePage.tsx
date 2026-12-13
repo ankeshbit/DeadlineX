@@ -65,6 +65,13 @@ export function AppHomePage() {
         variant: "success",
       });
     },
+    onError: (err) => {
+      notify({
+        title: "Refresh failed",
+        description: err instanceof Error ? err.message : "Could not refresh recommendations.",
+        variant: "danger",
+      });
+    },
   });
 
   const profile = profileQuery.data;
@@ -274,6 +281,7 @@ export function AppHomePage() {
                           app.opportunity.deadline_at,
                           app.opportunity.deadline_has_time,
                           userTimezone,
+                          app.opportunity.is_rolling,
                         )}
                       </p>
                     </div>

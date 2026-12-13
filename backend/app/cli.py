@@ -8,6 +8,12 @@ from app import models as _models  # noqa: F401 - register all ORM mappers for C
 from app.core.config import Settings, get_settings
 from app.core.db import session_scope
 from app.db.demo_seed import seed_demo_data
+from app.db.real_sources import (
+    bootstrap_real_sources,
+    purge_demo_records,
+    purge_orphaned_test_submissions,
+    sync_real_sources,
+)
 from app.modules.users.repository import get_by_email, set_role
 
 
@@ -49,6 +55,22 @@ def build_parser() -> argparse.ArgumentParser:
         "demo-seed",
         help="Seed idempotent fictional demo opportunities, sources, and submissions (local only)",
     )
+    subparsers.add_parser(
+        "bootstrap-sources",
+        help="Idempotently register curated legitimate public internship sources",
+    )
+    subparsers.add_parser(
+        "sync-sources",
+        help="Run bounded ingestion synchronization across all enabled sources",
+    )
+    subparsers.add_parser(
+        "purge-demo-data",
+        help="Remove local fictional demo records marked with demo.deadlinex.invalid URLs",
+    )
+    subparsers.add_parser(
+        "purge-orphaned-test-submissions",
+        help="Remove confirmed orphaned synthetic pytest automated submissions cleanly",
+    )
     return parser
 
 
@@ -74,6 +96,42 @@ def main(argv: Sequence[str] | None = None, *, settings: Settings | None = None)
             f"{counts['sources_added']} sources, {counts['submissions_added']} submissions added.",
             file=sys.stdout,
         )
+        return 0
+
+    if args.command == "bootstrap-sources":
+        res = bootstrap_real_sources(settings=settings)
+        print(
+            f"Sources bootstrap complete: {res['sources_created']} created, "
+            f"{res['sources_existing']} existing, {res['demo_sources_disabled']} demo disabled.",
+            file=sys.stdout,
+        )
+        return 0
+
+    if args.command == "sync-sources":
+        sync_results = sync_real_sources(settings=settings)
+        for item in sync_results:
+            print(
+                f"{item.get('source_name')}: status={item.get('status')} "
+                f"found={item.get('items_found', 0)} new={item.get('items_new', 0)} "
+                f"changed={item.get('items_changed', 0)} "
+                f"dupes={item.get('duplicates_detected', 0)}",
+                file=sys.stdout,
+            )
+        has_error = any(item.get("status") in {"error", "failed"} for item in sync_results)
+        return 1 if has_error else 0
+
+    if args.command == "purge-demo-data":
+        purged = purge_demo_records(settings=settings)
+        print(
+            f"Purged demo data: {purged['opportunities_deleted']} opportunities, "
+            f"{purged['sources_deleted']} sources, {purged['submissions_deleted']} submissions.",
+            file=sys.stdout,
+        )
+        return 0
+
+    if args.command == "purge-orphaned-test-submissions":
+        count = purge_orphaned_test_submissions(settings=settings)
+        print(f"Purged orphaned synthetic test submissions: {count}.", file=sys.stdout)
         return 0
 
     parser.print_help(sys.stderr)

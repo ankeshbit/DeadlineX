@@ -7,7 +7,7 @@ from uuid import UUID
 
 from fastapi import status
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import and_, case, func, or_, select, text
+from sqlalchemy import and_, case, exists, func, or_, select, text
 from sqlalchemy.orm import Session
 
 from app.core.errors import AppError
@@ -20,6 +20,7 @@ from app.modules.opportunities.models import (
     SCAM_REPORT_REASONS,
     Opportunity,
     OpportunityReport,
+    OpportunitySubmission,
 )
 from app.modules.profiles.models import UserProfile
 from app.modules.saved.models import SavedOpportunity
@@ -107,6 +108,13 @@ class AnalyticsSourceHealthOut(BaseModel):
     last_attempted_at: datetime | None = None
     last_success_at: datetime | None = None
     last_failure_at: datetime | None = None
+    last_run_status: str | None = None
+    last_error_message: str | None = None
+    last_run_items_found: int = 0
+    last_run_items_new: int = 0
+    last_run_items_changed: int = 0
+    last_run_duplicates_detected: int = 0
+    last_run_items_rejected: int = 0
 
 
 class AnalyticsUsersTotalsOut(BaseModel):
@@ -129,8 +137,10 @@ class AnalyticsOpportunitiesTotalsOut(BaseModel):
     archived_opportunities: int
     active_opportunities: int
     expired_opportunities: int
+    missing_deadlines_count: int = 0
     by_verification_status: list[AnalyticsBucketCountOut] = Field(default_factory=list)
     by_category: list[AnalyticsCategoryCountOut] = Field(default_factory=list)
+    by_geographic_scope: list[AnalyticsBucketCountOut] = Field(default_factory=list)
 
 
 class AnalyticsEngagementTotalsOut(BaseModel):
@@ -160,6 +170,12 @@ class AnalyticsIngestionHealthOut(BaseModel):
     total_sources: int
     enabled_sources: int
     failing_sources: int
+    pending_submissions_count: int = 0
+    items_found_in_window: int = 0
+    items_new_in_window: int = 0
+    items_changed_in_window: int = 0
+    duplicates_detected_in_window: int = 0
+    items_rejected_in_window: int = 0
     runs_in_window_by_status: list[AnalyticsBucketCountOut] = Field(default_factory=list)
     sources: list[AnalyticsSourceHealthOut] = Field(default_factory=list)
 
@@ -195,6 +211,31 @@ def _as_utc_opt(dt: datetime | None) -> datetime | None:
     if dt is None:
         return None
     return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt.astimezone(timezone.utc)
+
+
+def _to_source_health_out(
+    src: OpportunitySource, latest_run: OpportunitySourceRun | None
+) -> AnalyticsSourceHealthOut:
+    err_msg = latest_run.error_message if latest_run is not None else None
+    return AnalyticsSourceHealthOut(
+        id=src.id,
+        name=src.name,
+        source_type=src.source_type,
+        enabled=src.enabled,
+        consecutive_failures=src.consecutive_failures,
+        last_attempted_at=_as_utc_opt(src.last_attempted_at),
+        last_success_at=_as_utc_opt(src.last_success_at),
+        last_failure_at=_as_utc_opt(src.last_failure_at),
+        last_run_status=latest_run.status if latest_run is not None else None,
+        last_error_message=err_msg[:240] if err_msg else None,
+        last_run_items_found=latest_run.items_found if latest_run is not None else 0,
+        last_run_items_new=latest_run.items_new if latest_run is not None else 0,
+        last_run_items_changed=latest_run.items_changed if latest_run is not None else 0,
+        last_run_duplicates_detected=(
+            latest_run.duplicates_detected if latest_run is not None else 0
+        ),
+        last_run_items_rejected=latest_run.items_rejected if latest_run is not None else 0,
+    )
 
 
 def get_analytics_overview(
@@ -252,6 +293,13 @@ def get_analytics_overview(
                             Opportunity.archived_at.is_(None),
                             Opportunity.verification_status.in_(("verified", "reported")),
                             or_(Opportunity.deadline_at.is_(None), Opportunity.deadline_at > now),
+                            ~exists().where(
+                                and_(
+                                    OpportunityReport.opportunity_id == Opportunity.id,
+                                    OpportunityReport.status.in_(ACTIVE_REPORT_STATUSES),
+                                    OpportunityReport.reason.in_(SCAM_REPORT_REASONS),
+                                )
+                            ),
                         ),
                         1,
                     )
@@ -309,6 +357,32 @@ def get_analytics_overview(
         for row in cat_rows
     ]
 
+    missing_deadlines_count = int(
+        db.scalar(
+            select(func.count(Opportunity.id)).where(
+                Opportunity.archived_at.is_(None),
+                Opportunity.deadline_at.is_(None),
+            )
+        )
+        or 0
+    )
+    geo_rows = db.execute(
+        select(
+            Opportunity.geographic_scope,
+            func.count(Opportunity.id),
+        )
+        .where(Opportunity.archived_at.is_(None))
+        .group_by(Opportunity.geographic_scope)
+    ).all()
+    geo_map: dict[str, int] = {}
+    for scope_val, cnt in geo_rows:
+        bucket = str(scope_val) if scope_val else "unknown"
+        geo_map[bucket] = geo_map.get(bucket, 0) + int(cnt or 0)
+    by_geographic_scope = [
+        AnalyticsBucketCountOut(key=key, count=geo_map.get(key, 0))
+        for key in ("india", "global", "international", "unknown")
+    ]
+
     # 3. Engagement totals
     total_saved = int(db.scalar(select(func.count(SavedOpportunity.id))) or 0)
     app_rows = db.execute(
@@ -361,6 +435,28 @@ def get_analytics_overview(
         AnalyticsBucketCountOut(key=st, count=run_map.get(st, 0)) for st in _RUN_STATUS_ORDER
     ]
 
+    run_totals = db.execute(
+        select(
+            func.coalesce(func.sum(OpportunitySourceRun.items_found), 0),
+            func.coalesce(func.sum(OpportunitySourceRun.items_new), 0),
+            func.coalesce(func.sum(OpportunitySourceRun.items_changed), 0),
+            func.coalesce(func.sum(OpportunitySourceRun.duplicates_detected), 0),
+            func.coalesce(func.sum(OpportunitySourceRun.items_rejected), 0),
+        ).where(
+            OpportunitySourceRun.started_at >= start_dt,
+            OpportunitySourceRun.started_at <= end_dt,
+        )
+    ).one()
+
+    pending_submissions_count = int(
+        db.scalar(
+            select(func.count(OpportunitySubmission.id)).where(
+                OpportunitySubmission.status == "pending"
+            )
+        )
+        or 0
+    )
+
     top_sources = list(
         db.scalars(
             select(OpportunitySource)
@@ -372,6 +468,15 @@ def get_analytics_overview(
             .limit(10)
         ).all()
     )
+    latest_run_by_source: dict[UUID, OpportunitySourceRun] = {}
+    if top_sources:
+        latest_runs = db.scalars(
+            select(OpportunitySourceRun)
+            .distinct(OpportunitySourceRun.source_id)
+            .where(OpportunitySourceRun.source_id.in_([s.id for s in top_sources]))
+            .order_by(OpportunitySourceRun.source_id, OpportunitySourceRun.started_at.desc())
+        ).all()
+        latest_run_by_source = {r.source_id: r for r in latest_runs}
 
     # 6. Date-range activity aggregates (no fabricated zero-history outside DB rows)
     new_users = int(
@@ -440,8 +545,10 @@ def get_analytics_overview(
             archived_opportunities=int(opp_agg[1] or 0),
             active_opportunities=int(opp_agg[2] or 0),
             expired_opportunities=int(opp_agg[3] or 0),
+            missing_deadlines_count=missing_deadlines_count,
             by_verification_status=by_verification_status,
             by_category=by_category,
+            by_geographic_scope=by_geographic_scope,
         ),
         engagement=AnalyticsEngagementTotalsOut(
             total_saved_opportunities=total_saved,
@@ -456,19 +563,15 @@ def get_analytics_overview(
             total_sources=int(src_agg[0] or 0),
             enabled_sources=int(src_agg[1] or 0),
             failing_sources=int(src_agg[2] or 0),
+            pending_submissions_count=pending_submissions_count,
+            items_found_in_window=int(run_totals[0] or 0),
+            items_new_in_window=int(run_totals[1] or 0),
+            items_changed_in_window=int(run_totals[2] or 0),
+            duplicates_detected_in_window=int(run_totals[3] or 0),
+            items_rejected_in_window=int(run_totals[4] or 0),
             runs_in_window_by_status=runs_in_window_by_status,
             sources=[
-                AnalyticsSourceHealthOut(
-                    id=src.id,
-                    name=src.name,
-                    source_type=src.source_type,
-                    enabled=src.enabled,
-                    consecutive_failures=src.consecutive_failures,
-                    last_attempted_at=_as_utc_opt(src.last_attempted_at),
-                    last_success_at=_as_utc_opt(src.last_success_at),
-                    last_failure_at=_as_utc_opt(src.last_failure_at),
-                )
-                for src in top_sources
+                _to_source_health_out(src, latest_run_by_source.get(src.id)) for src in top_sources
             ],
         ),
         activity_in_window=AnalyticsWindowActivityOut(

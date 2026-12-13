@@ -44,10 +44,12 @@ class IngestionFetchError(Exception):
         *,
         retryable: bool = False,
         http_status: int | None = None,
+        retry_after_seconds: float | None = None,
     ) -> None:
         super().__init__(message)
         self.retryable = retryable
         self.http_status = http_status
+        self.retry_after_seconds = retry_after_seconds
 
 
 class SSRFBlockedError(IngestionFetchError):
@@ -298,7 +300,7 @@ class SafeFetcher:
         connect_timeout: float = 5.0,
         read_timeout: float = 10.0,
         max_redirects: int = 3,
-        max_response_bytes: int = 2_000_000,
+        max_response_bytes: int = 4_000_000,
         max_retries: int = 2,
         allowed_domains: list[str] | None = None,
         resolver: DnsResolverFn | None = None,
@@ -394,10 +396,15 @@ class SafeFetcher:
                     )
 
                 if response.status_code == 429 or 500 <= response.status_code <= 599:
+                    raw_retry_after = (response.headers.get("Retry-After") or "").strip()
+                    retry_after_val: float | None = None
+                    if raw_retry_after.isdigit():
+                        retry_after_val = float(min(max(int(raw_retry_after), 1), 10))
                     raise FetchHttpError(
                         f"Upstream returned transient HTTP {response.status_code}",
                         retryable=True,
                         http_status=response.status_code,
+                        retry_after_seconds=retry_after_val,
                     )
                 if response.status_code >= 400:
                     raise FetchHttpError(
@@ -528,4 +535,9 @@ class SafeFetcher:
                 raise err
 
             attempt += 1
-            self._sleep(min(2.0**attempt, 8.0))
+            delay = (
+                err.retry_after_seconds
+                if err.retry_after_seconds is not None
+                else min(2.0**attempt, 8.0)
+            )
+            self._sleep(delay)

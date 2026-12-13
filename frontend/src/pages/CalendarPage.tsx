@@ -159,7 +159,7 @@ export function CalendarPage() {
 
         <Card>
           <CardContent className="flex flex-wrap items-center justify-between gap-3 pt-6">
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <Button
                 variant="outline"
                 size="sm"
@@ -169,7 +169,7 @@ export function CalendarPage() {
                 <ChevronLeft className="h-4 w-4" />
                 Prev
               </Button>
-              <span className="min-w-[140px] text-center text-sm font-semibold">
+              <span className="min-w-[116px] text-center text-sm font-semibold sm:min-w-[140px]">
                 {formatMonthTitle(activeMonth)}
               </span>
               <Button
@@ -239,7 +239,7 @@ export function CalendarPage() {
           />
         ) : (
           <div className="grid gap-6 lg:grid-cols-12">
-            <Card className="lg:col-span-7">
+            <Card className="min-w-0 lg:col-span-7">
               <CardHeader className="pb-3">
                 <CardTitle className="text-base">{formatMonthTitle(activeMonth)}</CardTitle>
                 <CardDescription>

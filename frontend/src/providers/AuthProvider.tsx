@@ -19,6 +19,7 @@ export type AuthStatus = "loading" | "unauthenticated" | "authenticated";
 
 export interface AuthContextValue {
   status: AuthStatus;
+  suppressRedirectState?: boolean;
   api: DeadlineXApi;
   firebaseUser: AuthSessionUser | null;
   account: MeOut | null;
@@ -60,6 +61,7 @@ export function AuthProvider({
   );
 
   const [status, setStatus] = useState<AuthStatus>("loading");
+  const [suppressRedirectState, setSuppressRedirectState] = useState<boolean>(false);
   const [firebaseUser, setFirebaseUser] = useState<AuthSessionUser | null>(null);
   const [account, setAccount] = useState<MeOut | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
@@ -73,12 +75,16 @@ export function AuthProvider({
   accountRef.current = account;
 
   const resetSession = useCallback(
-    (errorMessage: string | null = null) => {
+    (
+      errorMessage: string | null = null,
+      options: { skipRedirectState?: boolean } = {},
+    ) => {
       inFlightSyncRef.current = null;
       lastSyncedUidRef.current = null;
       setFirebaseUser(null);
       setAccount(null);
       setAuthError(errorMessage);
+      setSuppressRedirectState(Boolean(options.skipRedirectState));
       setStatus("unauthenticated");
       queryClient.clear();
     },
@@ -127,6 +133,7 @@ export function AuthProvider({
         setFirebaseUser(fbUser);
         setAccount(me);
         setAuthError(null);
+        setSuppressRedirectState(false);
         setStatus("authenticated");
         return me;
       })();
@@ -252,7 +259,7 @@ export function AuthProvider({
       await authClient.signOut();
     } finally {
       suppressListenerSyncRef.current = false;
-      resetSession(null);
+      resetSession(null, { skipRedirectState: true });
     }
   }, [authClient, resetSession]);
 
@@ -265,7 +272,7 @@ export function AuthProvider({
       } catch {
         // Account is already erased server-side; ignore local signOut cleanup failures.
       }
-      resetSession(null);
+      resetSession(null, { skipRedirectState: true });
     } finally {
       suppressListenerSyncRef.current = false;
     }
@@ -322,6 +329,7 @@ export function AuthProvider({
   const value = useMemo<AuthContextValue>(
     () => ({
       status,
+      suppressRedirectState,
       api,
       firebaseUser,
       account,
@@ -353,6 +361,7 @@ export function AuthProvider({
       resendVerification,
       signupWithEmail,
       status,
+      suppressRedirectState,
     ],
   );
 

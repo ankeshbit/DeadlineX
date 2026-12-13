@@ -8,6 +8,7 @@ import {
   RequireAdmin,
   RequireAuth,
   RequireOnboarded,
+  resolvePostAuthDestination,
 } from "@/components/auth/RouteGuards";
 import { createApiClient } from "@/lib/apiClient";
 import { firebaseAuthClient, type AuthClient, type AuthSessionUser } from "@/lib/firebase";
@@ -444,5 +445,98 @@ describe("Authentication pages and RouteGuards", () => {
     );
 
     expect(await screen.findByText("Admin Opportunities")).toBeInTheDocument();
+  });
+
+  it("awaits logout before navigating so PublicOnlyRoute does not bounce back to /app", async () => {
+    const loggedInStudent: AuthSessionUser = {
+      uid: "fb-uid-logout",
+      email: "aarav@college.edu.in",
+      displayName: "Aarav Sharma",
+      emailVerified: true,
+    };
+    let listener: ((user: AuthSessionUser | null) => void) | null = null;
+    const delayedLogoutAuth: AuthClient = {
+      ...createStubAuthClient(loggedInStudent),
+      onAuthStateChanged(cb) {
+        listener = cb;
+        cb(loggedInStudent);
+        return () => {
+          listener = null;
+        };
+      },
+      signOut: vi.fn(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 15));
+        listener?.(null);
+      }),
+    };
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/v1/auth/sync") || url.endsWith("/v1/me")) {
+        return new Response(
+          JSON.stringify(makeAccount({ role: "student", onboarding_completed: true })),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.endsWith("/v1/me/profile")) {
+        return new Response(
+          JSON.stringify({
+            id: "00000000-0000-0000-0000-000000000020",
+            user_id: "00000000-0000-0000-0000-000000000010",
+            full_name: "Aarav Sharma",
+            college: "IIT Bombay",
+            degree: "btech",
+            branch: "cse",
+            current_year: 3,
+            graduation_year: 2027,
+            preferred_categories: [],
+            preferred_work_modes: [],
+            skills: [],
+            interests: [],
+            profile_version: 1,
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.endsWith("/v1/me/tracker/summary")) {
+        return new Response(
+          JSON.stringify({ counts: {}, total: 0, active_total: 0, upcoming_due_total: 0 }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.includes("/v1/me/deadlines/upcoming")) {
+        return new Response(
+          JSON.stringify({
+            total_upcoming: 0,
+            due_within_7_days: 0,
+            scheduled_reminders_count: 0,
+            timezone: "Asia/Kolkata",
+            items: [],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response(JSON.stringify({ items: [], total: 0, limit: 20, offset: 0, next_cursor: null }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    });
+
+    renderWithAuth({
+      initialEntries: ["/app"],
+      authClient: delayedLogoutAuth,
+      fetchFn: fetchMock as unknown as typeof fetch,
+    });
+
+    const logoutBtns = await screen.findAllByRole("button", { name: "Log out" });
+    fireEvent.click(logoutBtns[0]);
+
+    expect(await screen.findByRole("button", { name: "Log in" })).toBeInTheDocument();
+    expect(
+      resolvePostAuthDestination({ onboarding_completed: true, role: "student" }, "/admin/audit-logs"),
+    ).toBe("/app");
+    expect(
+      resolvePostAuthDestination({ onboarding_completed: true, role: "admin" }, "/admin/audit-logs"),
+    ).toBe("/admin/audit-logs");
   });
 });

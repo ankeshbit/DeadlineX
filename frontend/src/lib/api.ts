@@ -22,6 +22,11 @@ import type {
   ApplicationPageOut,
   ApplicationsListParams,
   ApplicationUpdateIn,
+  ApplyCorrectionsIn,
+  AuditOpportunityListOut,
+  AuditOpportunityListParams,
+  AuditOpportunityRowOut,
+  AuditRunResultOut,
   AuthSyncOut,
   CalendarResponseOut,
   CategoryListOut,
@@ -111,6 +116,9 @@ export const queryKeys = {
   adminReportDetail: (id: string) => ["adminReportDetail", id] as const,
   adminAuditLogs: (params: AdminAuditLogsParams = {}) => ["adminAuditLogs", params] as const,
   adminAuditLogDetail: (id: string) => ["adminAuditLogDetail", id] as const,
+  adminOpportunityAudits: (params: AuditOpportunityListParams = {}) =>
+    ["adminOpportunityAudits", params] as const,
+  adminOpportunityAuditDetail: (id: string) => ["adminOpportunityAuditDetail", id] as const,
   adminAnalyticsOverview: (params: AdminAnalyticsParams = {}) =>
     ["adminAnalyticsOverview", params] as const,
   deadlines: (params: Record<string, unknown> = {}) => ["deadlines", params] as const,
@@ -180,6 +188,7 @@ export function createDeadlineXApi(client: ApiClient) {
           deadline_within_days: params.deadline_within_days,
           no_deadline: params.no_deadline ? true : undefined,
           location: params.location,
+          geographic_scope: params.geographic_scope,
           work_mode: params.work_mode,
           skill: params.skill,
           eligibility: params.eligibility,
@@ -366,6 +375,11 @@ export function createDeadlineXApi(client: ApiClient) {
         query: {
           status: params.status || undefined,
           source_id: params.source_id || undefined,
+          geographic_scope: params.geographic_scope || undefined,
+          category: params.category || undefined,
+          missing_deadline: params.missing_deadline ? true : undefined,
+          missing_eligibility: params.missing_eligibility ? true : undefined,
+          duplicate_candidates: params.duplicate_candidates ? true : undefined,
           limit: params.limit,
           offset: params.offset,
         },
@@ -614,6 +628,83 @@ export function createDeadlineXApi(client: ApiClient) {
           date_to: params.date_to || undefined,
         },
       }),
+
+    expireAdminOpportunity: (
+      id: string,
+      payload: { version: number; reason: string },
+    ): Promise<AdminOpportunityOut> =>
+      client.request<AdminOpportunityOut>(`/v1/admin/opportunities/${id}/expire`, {
+        method: "POST",
+        body: payload,
+      }),
+
+    markAdminOpportunityDuplicate: (
+      id: string,
+      payload: { version: number; duplicate_of_opportunity_id: string; reason?: string | null },
+    ): Promise<AdminOpportunityOut> =>
+      client.request<AdminOpportunityOut>(`/v1/admin/opportunities/${id}/mark-duplicate`, {
+        method: "POST",
+        body: payload,
+      }),
+
+    listAdminAuditOpportunities: (
+      params: AuditOpportunityListParams = {},
+    ): Promise<AuditOpportunityListOut> =>
+      client.request<AuditOpportunityListOut>("/v1/admin/audit/opportunities", {
+        query: {
+          category: params.category || undefined,
+          organization: params.organization || undefined,
+          source_id: params.source_id || undefined,
+          geographic_scope: params.geographic_scope || undefined,
+          audit_status: params.audit_status || undefined,
+          source_trust: params.source_trust || undefined,
+          deadline_quality: params.deadline_quality || undefined,
+          link_status: params.link_status || undefined,
+          duplicate_candidates: params.duplicate_candidates || undefined,
+          missing_deadline: params.missing_deadline ? true : undefined,
+          missing_eligibility: params.missing_eligibility ? true : undefined,
+          expired_only: params.expired_only ? true : undefined,
+          risk_level: params.risk_level || undefined,
+          recommended_action: params.recommended_action || undefined,
+          verification_status: params.verification_status || undefined,
+          min_score: params.min_score,
+          max_score: params.max_score,
+          has_corrections: params.has_corrections,
+          q: params.q || undefined,
+          sort: params.sort,
+          limit: params.limit,
+          offset: params.offset,
+        },
+      }),
+
+    getAdminAuditOpportunityDetail: (opportunityId: string): Promise<AuditOpportunityRowOut> =>
+      client.request<AuditOpportunityRowOut>(`/v1/admin/audit/opportunities/${opportunityId}`),
+
+    triggerAdminAuditRun: (
+      payload: { check_live_urls?: boolean; limit_urls?: number } = {},
+    ): Promise<AuditRunResultOut> =>
+      client.request<AuditRunResultOut>("/v1/admin/audit/run", {
+        method: "POST",
+        body: payload,
+      }),
+
+    applyAdminAuditCorrections: (
+      opportunityId: string,
+      payload: ApplyCorrectionsIn,
+    ): Promise<AuditOpportunityRowOut> =>
+      client.request<AuditOpportunityRowOut>(
+        `/v1/admin/audit/opportunities/${opportunityId}/apply-corrections`,
+        {
+          method: "POST",
+          body: payload,
+        },
+      ),
+
+    exportAdminAuditCsv: (): Promise<{ blob: Blob; filename: string }> =>
+      client.downloadFile("/v1/admin/audit/export.csv", "deadlinex-opportunity-audit.csv"),
+
+    exportAdminAuditJson: (): Promise<{ blob: Blob; filename: string }> =>
+      client.downloadFile("/v1/admin/audit/export.json", "deadlinex-opportunity-audit.json"),
   };
 }
 

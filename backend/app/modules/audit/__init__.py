@@ -1,0 +1,1 @@
+"""Opportunity quality audit module."""

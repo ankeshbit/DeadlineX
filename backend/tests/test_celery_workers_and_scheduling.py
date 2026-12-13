@@ -265,6 +265,21 @@ def test_ingestion_polling_intervals_and_per_source_task_execution(
                 created_opp_ids.append(subs[0].opportunity_id)
     finally:
         with session_scope(test_settings) as session:
+            from app.modules.sources.models import OpportunityRawItem
+
+            for sub in session.scalars(
+                select(OpportunitySubmission).where(
+                    OpportunitySubmission.source_id.in_(created_source_ids)
+                )
+            ).all():
+                session.delete(sub)
+            for raw_item in session.scalars(
+                select(OpportunityRawItem).where(
+                    OpportunityRawItem.source_id.in_(created_source_ids)
+                )
+            ).all():
+                session.delete(raw_item)
+            session.flush()
             for s in session.scalars(
                 select(OpportunitySource).where(OpportunitySource.id.in_(created_source_ids))
             ).all():

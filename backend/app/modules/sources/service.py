@@ -53,6 +53,7 @@ from app.modules.sources.schemas import (
     SubmissionOut,
     SubmissionRejectIn,
     SubmissionStatusLiteral,
+    SubmissionSummaryOut,
 )
 
 
@@ -489,14 +490,25 @@ def list_submissions(
     *,
     status_filter: str | None = None,
     source_id: UUID | None = None,
+    geographic_scope: str | None = None,
+    category: str | None = None,
+    missing_deadline: bool | None = None,
+    missing_eligibility: bool | None = None,
+    duplicate_candidates: bool | None = None,
     limit: int = 20,
     offset: int = 0,
 ) -> SubmissionListOut:
     """List staged ingestion submissions for admin verification and deduplication."""
-    rows, total = repository.list_submissions(
+    cleaned_cat = category.strip().lower() if category and category.strip() else None
+    rows, total, summary_data = repository.list_submissions(
         db,
         status_filter=status_filter,
         source_id=source_id,
+        geographic_scope=geographic_scope,
+        category_slug=cleaned_cat,
+        missing_deadline=missing_deadline,
+        missing_eligibility=missing_eligibility,
+        duplicate_candidates=duplicate_candidates,
         limit=limit,
         offset=offset,
     )
@@ -518,7 +530,13 @@ def list_submissions(
                 extracted=job.extracted if job else None,
             )
         )
-    return SubmissionListOut(items=items, total=total, limit=limit, offset=offset)
+    return SubmissionListOut(
+        items=items,
+        total=total,
+        limit=limit,
+        offset=offset,
+        summary=SubmissionSummaryOut(**summary_data),
+    )
 
 
 def get_submission_detail(db: Session, *, submission_id: UUID) -> SubmissionDetailOut:
@@ -604,12 +622,16 @@ def approve_submission(
             )
             if current_opp is None:
                 raise NotFoundError("Linked candidate opportunity not found", code="not_found")
+            edited_deadline = False
             if payload.edits is not None:
                 updated_opp, changes = opp_service.update_opportunity_by_admin(
                     db,
                     opportunity_id=sub.opportunity_id,
                     admin_user_id=admin_user_id,
                     payload=payload.edits,
+                )
+                edited_deadline = bool(
+                    changes.keys() & {"deadline_at", "deadline_has_time", "is_rolling"}
                 )
                 if changes:
                     create_audit_log(
@@ -632,6 +654,7 @@ def approve_submission(
                 )
             target_opp_id = sub.opportunity_id
         else:
+            edited_deadline = False
             if payload.create_payload is None:
                 raise AppError(
                     "create_payload is required because this submission has no staged "
@@ -684,6 +707,13 @@ def approve_submission(
             ip=ip,
             user_agent=user_agent,
         )
+        if edited_deadline:
+            reminders_service.reconcile_reminders_for_opportunity(
+                db,
+                opportunity_id=approved_opp.id,
+                reason="Deadline updated during submission approval",
+                notify_deadline_change=True,
+            )
         matching_service.refresh_matches_for_opportunity(db, opportunity_id=approved_opp.id)
 
         sub.status = "accepted"
@@ -709,6 +739,9 @@ def approve_submission(
             ip=ip,
             user_agent=user_agent,
         )
+        from app.modules.audit.service import refresh_single_opportunity_audit_in_tx
+
+        refresh_single_opportunity_audit_in_tx(db, opportunity_id=approved_opp.id)
         db.commit()
     except Exception:
         db.rollback()
@@ -798,6 +831,10 @@ def reject_submission(
             ip=ip,
             user_agent=user_agent,
         )
+        if sub.opportunity_id is not None:
+            from app.modules.audit.service import refresh_single_opportunity_audit_in_tx
+
+            refresh_single_opportunity_audit_in_tx(db, opportunity_id=sub.opportunity_id)
         db.commit()
     except Exception:
         db.rollback()
@@ -896,6 +933,10 @@ def mark_submission_duplicate(
             ip=ip,
             user_agent=user_agent,
         )
+        if sub.opportunity_id is not None:
+            from app.modules.audit.service import refresh_single_opportunity_audit_in_tx
+
+            refresh_single_opportunity_audit_in_tx(db, opportunity_id=sub.opportunity_id)
         db.commit()
     except Exception:
         db.rollback()

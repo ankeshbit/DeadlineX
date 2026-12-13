@@ -30,6 +30,7 @@ import { toSafeExternalUrl } from "@/lib/utils";
 import { useAuth } from "@/providers/AuthProvider";
 import { useToast } from "@/providers/ToastProvider";
 import type {
+  GeographicScopeFilter,
   SubmissionDetailOut,
   SubmissionStatus,
   WorkMode,
@@ -95,6 +96,13 @@ export function AdminIngestionPage() {
   const queryClient = useQueryClient();
 
   const [statusFilter, setStatusFilter] = useState<SubmissionStatus | "">("pending");
+  const [geoFilter, setGeoFilter] = useState<GeographicScopeFilter | "">("");
+  const [categoryFilter, setCategoryFilter] = useState("");
+  const [sourceFilter, setSourceFilter] = useState("");
+  const [missingDeadlineOnly, setMissingDeadlineOnly] = useState(false);
+  const [missingEligibilityOnly, setMissingEligibilityOnly] = useState(false);
+  const [duplicateOnly, setDuplicateOnly] = useState(false);
+  const [pageOffset, setPageOffset] = useState(0);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [editState, setEditState] = useState<ReviewEditState | null>(null);
   const [approvalNote, setApprovalNote] = useState("");
@@ -112,10 +120,22 @@ export function AdminIngestionPage() {
     queryFn: api.getCategories,
   });
 
+  const sourcesQuery = useQuery({
+    queryKey: queryKeys.adminSources({ limit: 50, offset: 0 }),
+    queryFn: () => api.listAdminSources({ limit: 50, offset: 0 }),
+    retry: false,
+  });
+
   const listParams = {
     status: statusFilter,
+    source_id: sourceFilter || undefined,
+    geographic_scope: geoFilter || undefined,
+    category: categoryFilter || undefined,
+    missing_deadline: missingDeadlineOnly || undefined,
+    missing_eligibility: missingEligibilityOnly || undefined,
+    duplicate_candidates: duplicateOnly || undefined,
     limit: 50,
-    offset: 0,
+    offset: pageOffset,
   };
 
   const submissionsQuery = useQuery({
@@ -160,6 +180,11 @@ export function AdminIngestionPage() {
     setSubmitting(true);
     try {
       if (activeDetail.opportunity) {
+        const initialDeadlineDate = toIstDateInputValue(activeDetail.opportunity.deadline_at);
+        const shouldSendDeadlineDate = !(
+          activeDetail.opportunity.deadline_has_time &&
+          editState.deadline_date === initialDeadlineDate
+        );
         await api.approveAdminSubmission(activeDetail.id, {
           note: approvalNote.trim() || null,
           edits: {
@@ -167,7 +192,7 @@ export function AdminIngestionPage() {
             category_id: editState.category_id,
             title: editState.title.trim(),
             organization: editState.organization.trim(),
-            deadline_date: editState.deadline_date || null,
+            ...(shouldSendDeadlineDate ? { deadline_date: editState.deadline_date || null } : {}),
             location: editState.location.trim() || null,
             work_mode: editState.work_mode || null,
             compensation_text: editState.compensation_text.trim() || null,
@@ -283,7 +308,10 @@ export function AdminIngestionPage() {
             <Select
               aria-label="Filter submissions by status"
               value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value as SubmissionStatus | "")}
+              onChange={(e) => {
+                setStatusFilter(e.target.value as SubmissionStatus | "");
+                setPageOffset(0);
+              }}
             >
               <option value="pending">Pending review</option>
               <option value="accepted">Accepted</option>
@@ -293,6 +321,123 @@ export function AdminIngestionPage() {
             </Select>
           </div>
         </div>
+
+        <Card>
+          <CardContent className="space-y-3 pt-4">
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <Select
+                aria-label="Filter submissions by region"
+                value={geoFilter}
+                onChange={(e) => {
+                  setGeoFilter(e.target.value as GeographicScopeFilter | "");
+                  setPageOffset(0);
+                }}
+              >
+                <option value="">All regions</option>
+                <option value="india">India</option>
+                <option value="global">Global (Online)</option>
+                <option value="international">International</option>
+                <option value="india_or_global">India &amp; Global</option>
+              </Select>
+
+              <Select
+                aria-label="Filter submissions by category"
+                value={categoryFilter}
+                onChange={(e) => {
+                  setCategoryFilter(e.target.value);
+                  setPageOffset(0);
+                }}
+              >
+                <option value="">All categories</option>
+                {(categoriesQuery.data?.items ?? []).map((cat) => (
+                  <option key={cat.id} value={cat.slug}>
+                    {cat.name}
+                  </option>
+                ))}
+              </Select>
+
+              <Select
+                aria-label="Filter submissions by source"
+                value={sourceFilter}
+                onChange={(e) => {
+                  setSourceFilter(e.target.value);
+                  setPageOffset(0);
+                }}
+              >
+                <option value="">All sources</option>
+                {(sourcesQuery.data?.items ?? []).map((src) => (
+                  <option key={src.id} value={src.id}>
+                    {src.name}
+                  </option>
+                ))}
+              </Select>
+
+              <div className="flex flex-wrap items-center gap-3 text-xs">
+                <label className="flex cursor-pointer items-center gap-1.5">
+                  <input
+                    type="checkbox"
+                    checked={missingDeadlineOnly}
+                    onChange={(e) => {
+                      setMissingDeadlineOnly(e.target.checked);
+                      setPageOffset(0);
+                    }}
+                  />
+                  Missing deadline
+                </label>
+                <label className="flex cursor-pointer items-center gap-1.5">
+                  <input
+                    type="checkbox"
+                    checked={missingEligibilityOnly}
+                    onChange={(e) => {
+                      setMissingEligibilityOnly(e.target.checked);
+                      setPageOffset(0);
+                    }}
+                  />
+                  Missing eligibility
+                </label>
+                <label className="flex cursor-pointer items-center gap-1.5">
+                  <input
+                    type="checkbox"
+                    checked={duplicateOnly}
+                    onChange={(e) => {
+                      setDuplicateOnly(e.target.checked);
+                      setPageOffset(0);
+                    }}
+                  />
+                  Duplicates only
+                </label>
+              </div>
+            </div>
+
+            {submissionsQuery.data?.summary && (
+              <div className="flex flex-wrap items-center gap-2 border-t border-border pt-2.5 text-xs text-muted-foreground">
+                <Badge variant="neutral">Total: {submissionsQuery.data.total}</Badge>
+                <Badge variant="neutral">
+                  India: {submissionsQuery.data.summary.by_geographic_scope.india ?? 0}
+                </Badge>
+                <Badge variant="neutral">
+                  Global: {submissionsQuery.data.summary.by_geographic_scope.global ?? 0}
+                </Badge>
+                <Badge variant="neutral">
+                  International:{" "}
+                  {submissionsQuery.data.summary.by_geographic_scope.international ?? 0}
+                </Badge>
+                <Badge variant="warning">
+                  Missing deadline: {submissionsQuery.data.summary.missing_deadline_count}
+                </Badge>
+                <Badge variant="neutral">
+                  Missing eligibility: {submissionsQuery.data.summary.missing_eligibility_count}
+                </Badge>
+                {submissionsQuery.data.summary.duplicate_candidate_count > 0 && (
+                  <Badge variant="warning">
+                    Duplicate candidates:{" "}
+                    {submissionsQuery.data.summary.duplicate_candidate_count}
+                  </Badge>
+                )}
+              </div>
+            )}
+          </CardContent>
+        </Card>
 
         <div className="grid gap-6 lg:grid-cols-12">
           <div className="space-y-3 lg:col-span-5">
@@ -329,6 +474,18 @@ export function AdminIngestionPage() {
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <Badge variant={statusBadgeVariant(sub.status)}>{sub.status}</Badge>
                         <div className="flex flex-wrap items-center gap-1.5">
+                          {sub.opportunity?.category?.name && (
+                            <Badge variant="neutral">{sub.opportunity.category.name}</Badge>
+                          )}
+                          {sub.opportunity?.geographic_scope && (
+                            <Badge variant="neutral" className="capitalize">
+                              {sub.opportunity.geographic_scope === "india"
+                                ? "India"
+                                : sub.opportunity.geographic_scope === "global"
+                                  ? "Global"
+                                  : sub.opportunity.country || "International"}
+                            </Badge>
+                          )}
                           <Badge variant={confidenceBadgeVariant(sub.confidence_score)}>
                             {confidencePct}
                           </Badge>
@@ -361,6 +518,38 @@ export function AdminIngestionPage() {
                   </Card>
                 );
               })
+            )}
+            {(submissionsQuery.data?.total ?? 0) > 0 && (
+              <div className="flex items-center justify-between pt-2 text-xs text-muted-foreground">
+                <span>
+                  Showing {pageOffset + 1}–
+                  {Math.min(
+                    pageOffset + (submissionsQuery.data?.items.length ?? 0),
+                    submissionsQuery.data?.total ?? 0,
+                  )}{" "}
+                  of {submissionsQuery.data?.total ?? 0}
+                </span>
+                {(submissionsQuery.data?.total ?? 0) > 50 && (
+                  <div className="flex gap-2">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={pageOffset === 0}
+                      onClick={() => setPageOffset((prev) => Math.max(0, prev - 50))}
+                    >
+                      Previous
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={pageOffset + 50 >= (submissionsQuery.data?.total ?? 0)}
+                      onClick={() => setPageOffset((prev) => prev + 50)}
+                    >
+                      Next
+                    </Button>
+                  </div>
+                )}
+              </div>
             )}
           </div>
 
@@ -555,6 +744,20 @@ export function AdminIngestionPage() {
                     </div>
 
                     <div className="space-y-1.5">
+                      <Label htmlFor="rev-compensation">Compensation / Stipend</Label>
+                      <Input
+                        id="rev-compensation"
+                        value={editState.compensation_text}
+                        placeholder="Leave blank if undisclosed"
+                        onChange={(e) =>
+                          setEditState((p) =>
+                            p ? { ...p, compensation_text: e.target.value } : p,
+                          )
+                        }
+                      />
+                    </div>
+
+                    <div className="space-y-1.5">
                       <Label htmlFor="rev-summary">Summary</Label>
                       <Input
                         id="rev-summary"
@@ -564,6 +767,58 @@ export function AdminIngestionPage() {
                         }
                       />
                     </div>
+
+                    <div className="space-y-1.5">
+                      <Label htmlFor="rev-eligibility">Eligibility summary</Label>
+                      <Input
+                        id="rev-eligibility"
+                        value={editState.eligibility_text}
+                        placeholder="Open to B.Tech / B.E. students..."
+                        onChange={(e) =>
+                          setEditState((p) =>
+                            p ? { ...p, eligibility_text: e.target.value } : p,
+                          )
+                        }
+                      />
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <Label htmlFor="rev-description">Full description</Label>
+                      <textarea
+                        id="rev-description"
+                        rows={4}
+                        value={editState.description}
+                        onChange={(e) =>
+                          setEditState((p) => (p ? { ...p, description: e.target.value } : p))
+                        }
+                        className="flex w-full rounded-md border border-border bg-background px-3 py-2 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      />
+                    </div>
+
+                    {(() => {
+                      const extractedSkills =
+                        activeDetail.opportunity?.skills.map((s) => s.name) ??
+                        (Array.isArray(activeDetail.extracted?.skills_raw)
+                          ? activeDetail.extracted.skills_raw.filter(
+                              (s): s is string => typeof s === "string",
+                            )
+                          : []);
+                      if (extractedSkills.length === 0) return null;
+                      return (
+                        <div className="space-y-1.5">
+                          <p className="text-xs font-medium text-muted-foreground">
+                            Extracted / Linked Skills
+                          </p>
+                          <div className="flex flex-wrap gap-1.5">
+                            {extractedSkills.map((skillName) => (
+                              <Badge key={skillName} variant="neutral">
+                                {skillName}
+                              </Badge>
+                            ))}
+                          </div>
+                        </div>
+                      );
+                    })()}
 
                     {activeDetail.status === "pending" && (
                       <div className="space-y-3 border-t border-border pt-4">

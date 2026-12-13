@@ -162,4 +162,29 @@ This log records all resolved ambiguities from `prd.md`, architectural defaults,
   2. Introduce `MINIMUM_AGE` (`Settings.minimum_age: int | None = None`) and `VITE_MINIMUM_AGE` (`parseMinimumAge()`), defaulting to `None`/`null` (**disabled**) so no arbitrary minimum age is activated until owner and legal counsel explicitly confirm `17+` vs `18+`. Invalid/unknown values never fall back to a guessed integer (`Settings` raises validation error; frontend `parseMinimumAge` returns `null`).
   3. Add reversible migration `0007_p4_04_age_confirmation` storing only `users.age_confirmed_at` (`TIMESTAMPTZ NULL`) and `users.age_confirmed_minimum` (`SMALLINT NULL`)—never Date of Birth—and enforcing self-declaration across email/password and Google registration (`POST /v1/auth/sync`) whenever `MINIMUM_AGE` is configured.
 
+---
+
+## DEC-020: Indian Opportunity Coverage, Bounded Pagination, and Snapshot Completeness Guards
+
+- **Status:** Approved
+- **Context:** Baseline ingestion produced 27 internship-only listings (11 India, 16 international, 0 hackathons, 0 scholarships), cross-city false-positive fuzzy duplicate flags (`Austin` vs `London`, `Doha` vs `San Francisco`), and lacked an explicit `geographic_scope` filter. Meanwhile, candidate Indian portals vary widely in compliance: some (`Unstop /api/public/*`, `Devfolio`, `HackerEarth`, `GTM Hackathons`, `FFE`, `Meesho`, `MongoDB`) permit public JSON reads, while others block automated access via `robots.txt` (`SmartRecruiters`, `AICTE NIP /api/`), ToS (`Devpost`), or HTTP 401/403 (`Ashby`, `Infosys`, `IAS main`).
+- **Decision:**
+  1. Integrate only compliance-verified sources (`docs/INDIAN_OPPORTUNITY_SOURCE_CATALOG.md`) across all three student categories (`internships`, `hackathons`, `scholarships`), routing every newly ingested listing exclusively into `pending_verification` (never auto-published).
+  2. Add reversible migration `0008_p4_06_geography_metadata` introducing nullable indexed `opportunities.country` and `opportunities.geographic_scope` (`india | global | international`) without creating India-only lock-in, exposing optional `geographic_scope` filtering (`india`, `global`, `international`, `india_or_global`) on `GET /v1/opportunities` and `/v1/admin/ingestion/submissions`.
+  3. Upgrade `JsonApiConnector` and `run_source_ingestion` with strict config-validated `url_templates`, `value_maps`, recursive list-of-dict extraction, bounded pagination (`max_pages <= 5`, per-source rate pacing), and `partial_snapshot` flags so `_reconcile_removed_source_opportunities` never retires active records from partial, truncated, or errored responses.
+  4. Make fuzzy deduplication (`detect_duplicate_opportunity`) location-compatible and category-compatible (`locations_compatible`), preventing distinct regional offices or event formats from being merged, while preserving explicit admin field curations on re-sync.
+
+---
+
+## DEC-021: Phase 6 Server-Side Publication Safeguards & Correction Decision Lifecycle
+
+- **Status:** Approved
+- **Context:** Phase 5 added deterministic audit recommendations (`opportunity_audits`), leaving all 154 real opportunities in `pending_verification`. One record (`bf5ae60c`, *CodeSpark India 2027*) surfaced `needs_corrections` alongside `recommended_action = "keep_pending"` (`37` with proposals vs `36` `edit_and_approve`) because it also carries a disclosed registration fee (`risk_level = "medium"`). In addition, `approve_opportunity_by_admin` previously checked only past deadlines and moderation status without enforcing audit blockers, and `apply_audit_corrections` could not reject or customize individual proposals or wrap edit+approve in a single atomic transaction.
+- **Decision:**
+  1. Enforce explicit server-side publication guardrails (`evaluate_publication_blockers` in `app/modules/opportunities/safeguards.py`) inside `approve_opportunity_by_admin` so confirmed duplicates, expired/closed items, broken or generic-root redirects (`potentially_withdrawn`), high/critical risk holds, rejection candidates, category mismatches, and contradictory deadlines are blocked with HTTP `422 publication_safeguard_blocked` regardless of client UI state. Missing deadlines (`Not announced`), unavailable eligibility, and `robots.txt`/Devpost manual-check links remain permitted after explicit confirmation with surfaced warnings.
+  2. Extend `POST /v1/admin/audit/opportunities/{id}/apply-corrections` to support per-field `decisions` (`accept` | `edit` | `reject`) alongside legacy `fields` in one atomic transaction (`FOR UPDATE` row lock + optimistic `version` + target `OpportunityAudit` refresh), persisting dismissed fields in `opportunity_audits.evidence["dismissed_corrections"]` and logging `opportunity.corrections_reviewed` in immutable `audit_logs` without adding a destructive or unnecessary schema migration.
+  3. Standardize student UI formatting (`formatDeadlineDisplay(..., isRolling)`) so unannounced deadlines render `"Not announced"` instead of `"Rolling / No deadline"`, unavailable eligibility renders explicitly, and missing `last_checked_at` renders `"Link not independently verified"`.
+
+
+
 

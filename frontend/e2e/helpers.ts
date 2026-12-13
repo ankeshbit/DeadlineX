@@ -4,7 +4,9 @@ import { fileURLToPath } from "node:url";
 
 export const EMULATOR_HOST = process.env.E2E_FIREBASE_EMULATOR_HOST ?? "127.0.0.1:9099";
 export const FIREBASE_PROJECT_ID = process.env.VITE_FIREBASE_PROJECT_ID ?? "deadlinex-local";
-export const API_BASE_URL = process.env.VITE_API_BASE_URL ?? "http://127.0.0.1:8000";
+export const API_BASE_URL =
+  process.env.E2E_API_BASE_URL ?? process.env.VITE_API_BASE_URL ?? "http://127.0.0.1:8001";
+export const E2E_DB_NAME = process.env.E2E_DB_NAME ?? "deadlinex_e2e";
 export const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
 export interface EmulatorAccount {
@@ -15,15 +17,31 @@ export interface EmulatorAccount {
 }
 
 async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(url, init);
-  if (!res.ok) {
-    const body = await res.text();
-    throw new Error(`HTTP ${res.status} from ${url}: ${body}`);
+  let lastErr: unknown;
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    try {
+      const headers = new Headers(init?.headers);
+      if (!headers.has("Connection")) {
+        headers.set("Connection", "close");
+      }
+      const res = await fetch(url, { ...init, headers });
+      if (!res.ok) {
+        const body = await res.text();
+        throw new Error(`HTTP ${res.status} from ${url}: ${body}`);
+      }
+      if (res.status === 204) {
+        return undefined as T;
+      }
+      return (await res.json()) as T;
+    } catch (err) {
+      lastErr = err;
+      if (!(err instanceof TypeError) || attempt === 2) {
+        throw err;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 150 * (attempt + 1)));
+    }
   }
-  if (res.status === 204) {
-    return undefined as T;
-  }
-  return (await res.json()) as T;
+  throw lastErr;
 }
 
 export async function emulatorSignUp(params: {
@@ -132,6 +150,9 @@ export async function syncBackendUser(idToken: string): Promise<{ id: string; ro
 }
 
 function runBackendPython(args: string[]): void {
+  if (!/^[a-z0-9_]+$/.test(E2E_DB_NAME) || E2E_DB_NAME === "deadlinex") {
+    throw new Error(`Refusing E2E backend command against unsafe database '${E2E_DB_NAME}'`);
+  }
   const customPython = process.env.E2E_BACKEND_PYTHON;
   if (customPython) {
     execFileSync(customPython, args, {
@@ -140,7 +161,7 @@ function runBackendPython(args: string[]): void {
     });
     return;
   }
-  execFileSync("docker", ["compose", "exec", "-T", "backend", "python", ...args], {
+  execFileSync("docker", ["exec", "-i", "deadlinex-backend-e2e", "python", ...args], {
     cwd: REPO_ROOT,
     stdio: "pipe",
   });

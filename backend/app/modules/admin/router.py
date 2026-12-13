@@ -11,6 +11,7 @@ from app.core.security import extract_request_audit_metadata, require_admin
 from app.modules.admin import analytics as admin_analytics
 from app.modules.admin import audit as admin_audit
 from app.modules.admin import service as admin_service
+from app.modules.audit.schemas import OpportunityExpireIn, OpportunityMarkDuplicateIn
 from app.modules.opportunities.schemas import (
     AdminOpportunityDetailOut,
     AdminOpportunityListOut,
@@ -130,6 +131,49 @@ def reject_admin_opportunity(
         opportunity_id=opportunity_id,
         admin_user_id=admin_user.id,
         payload=payload,
+        ip=ip,
+        user_agent=user_agent,
+    )
+
+
+@router.post("/{opportunity_id}/expire", response_model=AdminOpportunityOut)
+def expire_admin_opportunity(
+    request: Request,
+    opportunity_id: UUID,
+    payload: OpportunityExpireIn,
+    admin_user: Annotated[User, Depends(require_admin)],
+    db: Annotated[Session, Depends(get_db)],
+) -> AdminOpportunityOut:
+    """Mark an opportunity expired cleanly while preserving bookmarks and application history."""
+    ip, user_agent = extract_request_audit_metadata(request)
+    return admin_service.expire_opportunity(
+        db,
+        opportunity_id=opportunity_id,
+        admin_user_id=admin_user.id,
+        version=payload.version,
+        reason=payload.reason,
+        ip=ip,
+        user_agent=user_agent,
+    )
+
+
+@router.post("/{opportunity_id}/mark-duplicate", response_model=AdminOpportunityOut)
+def mark_admin_opportunity_duplicate(
+    request: Request,
+    opportunity_id: UUID,
+    payload: OpportunityMarkDuplicateIn,
+    admin_user: Annotated[User, Depends(require_admin)],
+    db: Annotated[Session, Depends(get_db)],
+) -> AdminOpportunityOut:
+    """Link an opportunity as duplicate of a canonical opportunity without deleting records."""
+    ip, user_agent = extract_request_audit_metadata(request)
+    return admin_service.mark_opportunity_duplicate(
+        db,
+        opportunity_id=opportunity_id,
+        admin_user_id=admin_user.id,
+        version=payload.version,
+        duplicate_of_opportunity_id=payload.duplicate_of_opportunity_id,
+        reason=payload.reason,
         ip=ip,
         user_agent=user_agent,
     )

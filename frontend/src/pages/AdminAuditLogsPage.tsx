@@ -196,9 +196,10 @@ export function AdminAuditLogsPage() {
                   setDateTo(e.target.value);
                 }}
               />
-              <div className="flex gap-2">
+              <div className="flex min-w-0 flex-wrap gap-2 sm:flex-nowrap">
                 <Select
                   aria-label="Sort audit logs"
+                  className="min-w-0 flex-1"
                   value={sort}
                   onChange={(e) => {
                     setOffset(0);
@@ -230,7 +231,7 @@ export function AdminAuditLogsPage() {
           />
         ) : (
           <div className="grid gap-6 lg:grid-cols-12">
-            <div className="space-y-3 lg:col-span-6">
+            <div className="min-w-0 space-y-3 lg:col-span-6">
               {entries.length === 0 ? (
                 <EmptyState
                   title="No matching audit events"
@@ -257,11 +258,11 @@ export function AdminAuditLogsPage() {
                         </div>
 
                         <div className="space-y-0.5 text-xs text-muted-foreground">
-                          <p>
+                          <p className="break-all">
                             <span className="font-medium text-foreground">Actor:</span>{" "}
                             {entry.actor_label}
                           </p>
-                          <p className="font-mono">
+                          <p className="break-all font-mono">
                             Entity ID: {entry.entity_id ?? "—"}
                           </p>
                         </div>
@@ -310,7 +311,7 @@ export function AdminAuditLogsPage() {
               )}
             </div>
 
-            <div className="lg:col-span-6">
+            <div className="min-w-0 lg:col-span-6">
               {!selectedId ? (
                 <Card>
                   <CardContent className="py-12 text-center text-sm text-muted-foreground">
@@ -352,11 +353,13 @@ export function AdminAuditLogsPage() {
                     </Alert>
 
                     <div className="space-y-1 text-xs text-muted-foreground">
-                      <p className="font-mono">Audit ID: {activeDetail.id}</p>
-                      <p className="font-mono">
+                      <p className="break-all font-mono">Audit ID: {activeDetail.id}</p>
+                      <p className="break-all font-mono">
                         Actor ID: {activeDetail.actor_user_id ?? "System / Deleted"}
                       </p>
-                      <p className="font-mono">Entity ID: {activeDetail.entity_id ?? "None"}</p>
+                      <p className="break-all font-mono">
+                        Entity ID: {activeDetail.entity_id ?? "None"}
+                      </p>
                     </div>
 
                     <div className="space-y-1.5">

@@ -211,7 +211,12 @@ export function ApplicationDetailPage() {
             <div className="flex flex-wrap items-center gap-4">
               <span className="inline-flex items-center gap-1.5 text-foreground">
                 <CalendarClock className="h-4 w-4 text-primary" />
-                {formatDeadlineDisplay(opp.deadline_at, opp.deadline_has_time, userTimezone)}
+                {formatDeadlineDisplay(
+                  opp.deadline_at,
+                  opp.deadline_has_time,
+                  userTimezone,
+                  opp.is_rolling,
+                )}
                 {opp.days_remaining !== null && !opp.is_expired && (
                   <span className="font-medium">({opp.days_remaining}d left)</span>
                 )}

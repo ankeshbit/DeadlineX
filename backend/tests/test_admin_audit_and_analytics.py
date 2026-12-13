@@ -532,3 +532,21 @@ def test_analytics_aggregates_match_seeded_data_and_date_window(
         ).status_code
         == 422
     )
+
+    # Scam-reported opportunity must immediately drop out of active_opportunities
+    before_active = data["opportunities"]["active_opportunities"]
+    assert (
+        client.post(
+            f"/v1/opportunities/{verified_opp_id}/reports",
+            headers={"Authorization": "Bearer stu-ana-1"},
+            json={"reason": "fake_or_scam", "description": "Testing scam exclusion"},
+        ).status_code
+        == 201
+    )
+    after_res = client.get(
+        "/v1/admin/analytics/overview",
+        headers={"Authorization": "Bearer adm-ana"},
+        params={"date_from": today, "date_to": today},
+    )
+    assert after_res.status_code == 200
+    assert after_res.json()["opportunities"]["active_opportunities"] == before_active - 1

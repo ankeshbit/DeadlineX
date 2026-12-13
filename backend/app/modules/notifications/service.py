@@ -15,7 +15,11 @@ from app.core.errors import NotFoundError, RateLimitedError
 from app.core.rate_limit import enforce_rate_limit
 from app.core.time import utcnow
 from app.modules.notifications import repository
-from app.modules.notifications.email_provider import EmailProvider, get_email_provider
+from app.modules.notifications.email_provider import (
+    EmailProvider,
+    EmailSendResult,
+    get_email_provider,
+)
 from app.modules.notifications.models import Notification
 from app.modules.notifications.schemas import (
     NotificationDispatchSummary,
@@ -258,12 +262,19 @@ def dispatch_pending_email_notifications(
             skipped_quota_count += 1
             continue
 
-        result = provider.send_email(
-            to_email=user.email,
-            subject=title,
-            body_text=body,
-            idempotency_key=dedupe_key,
-        )
+        try:
+            result = provider.send_email(
+                to_email=user.email,
+                subject=title,
+                body_text=body,
+                idempotency_key=dedupe_key,
+            )
+        except Exception as exc:
+            logger.exception("Unexpected email provider exception for notification %s", notif_id)
+            result = EmailSendResult(
+                delivered=False,
+                error=f"{type(exc).__name__}: {str(exc)[:200]}",
+            )
 
         notif = db.get(Notification, notif_id)
         if notif is None:

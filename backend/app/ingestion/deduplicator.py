@@ -9,8 +9,9 @@ from difflib import SequenceMatcher
 from uuid import UUID
 
 from sqlalchemy import and_, or_, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
+from app.ingestion.normalizer import classify_and_normalize_geography
 from app.modules.opportunities.models import Opportunity
 
 
@@ -62,6 +63,28 @@ def _deadlines_close(dl_a: datetime | None, dl_b: datetime | None) -> bool:
     return abs((dl_a - dl_b).total_seconds()) <= 2 * 86400
 
 
+def locations_compatible(
+    loc_a: str | None,
+    country_a: str | None,
+    loc_b: str | None,
+    country_b: str | None,
+) -> bool:
+    """Prevent merging identically titled roles in distinct cities or countries."""
+    geo_a = classify_and_normalize_geography(location=loc_a, raw_country=country_a)
+    geo_b = classify_and_normalize_geography(location=loc_b, raw_country=country_b)
+
+    if geo_a.country and geo_b.country and geo_a.country.lower() != geo_b.country.lower():
+        return False
+    if geo_a.city and geo_b.city and geo_a.city.lower() != geo_b.city.lower():
+        return False
+    if loc_a and loc_b and geo_a.city is None and geo_b.city is None:
+        tok_a = _tokens(loc_a)
+        tok_b = _tokens(loc_b)
+        if tok_a and tok_b and not (tok_a & tok_b):
+            return False
+    return True
+
+
 def detect_duplicate_opportunity(
     db: Session,
     *,
@@ -71,6 +94,9 @@ def detect_duplicate_opportunity(
     source_url: str,
     content_hash: str,
     deadline_at: datetime | None,
+    location: str | None = None,
+    country: str | None = None,
+    category_slug: str | None = None,
 ) -> DuplicateCheckResult:
     """Detect exact and conservative likely duplicates without mutating verified listings."""
     active_scope = and_(
@@ -124,6 +150,7 @@ def detect_duplicate_opportunity(
 
     candidate_rows = db.scalars(
         select(Opportunity)
+        .options(selectinload(Opportunity.category))
         .where(
             active_scope,
             or_(
@@ -138,7 +165,15 @@ def detect_duplicate_opportunity(
     best_match: Opportunity | None = None
     best_score = 0.0
     for candidate in candidate_rows:
+        if (
+            category_slug
+            and candidate.category is not None
+            and candidate.category.slug != category_slug
+        ):
+            continue
         if not organizations_compatible(organization_normalized, candidate.organization_normalized):
+            continue
+        if not locations_compatible(location, country, candidate.location, candidate.country):
             continue
         if not _deadlines_close(deadline_at, candidate.deadline_at):
             continue

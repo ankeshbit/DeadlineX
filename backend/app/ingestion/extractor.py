@@ -4,13 +4,15 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import date, datetime, timedelta, timezone, tzinfo
 from email.utils import parsedate_to_datetime
 from typing import Any
 
 from app.core.time import IST_ZONE, UTC_ZONE, date_only_to_ist_eod_utc
+from app.db.seed import DEFAULT_SKILLS
 from app.ingestion.connectors.base import RawEntry
 from app.ingestion.normalizer import (
+    classify_and_normalize_geography,
     clean_plain_text,
     normalize_category_slug,
     normalize_work_mode,
@@ -60,13 +62,70 @@ _DMY_MONTH_RE = re.compile(
 _MDY_MONTH_RE = re.compile(
     r"\b([A-Za-z]+)\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})\b", re.IGNORECASE
 )
+_MONTH_DAY_YEAR_TIME_TZ_RE = re.compile(
+    r"\b([A-Za-z]+)\s+(\d{1,2}),?\s+(\d{4})\s+(\d{1,2}):(\d{2})\s*(AM|PM)\s*"
+    r"(IST|UTC|GMT|PST|PDT|EST|EDT)\b",
+    re.IGNORECASE,
+)
+_TZ_OFFSETS: dict[str, tzinfo] = {
+    "IST": IST_ZONE,
+    "UTC": UTC_ZONE,
+    "GMT": UTC_ZONE,
+    "PST": timezone(timedelta(hours=-8)),
+    "PDT": timezone(timedelta(hours=-7)),
+    "EST": timezone(timedelta(hours=-5)),
+    "EDT": timezone(timedelta(hours=-4)),
+}
+_COMPENSATION_SNIPPET_RE = re.compile(
+    r"(?:₹|Rs\.?\s*|INR\s*|USD\s*|\$)\s*\d[\d,]*(?:\s*[-–to]+\s*(?:₹|Rs\.?\s*|INR\s*|\$)?\s*\d[\d,]*)?"
+    r"(?:\s*(?:/\s*(?:month|mo|year|annum|week)|per\s+month|per\s+annum|pm|cash\s+prize|prize\s+pool|stipend|scholarship\s+pool))?",
+    re.IGNORECASE,
+)
 _EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 _GRAD_YEAR_RE = re.compile(
-    r"\b(?:batch|class of|graduating|graduation|passout)\s*(?:of|:)?\s*(202[4-9]|203[0-5])\b",
+    r"(?:\b(?:batch|class of|graduating|graduation|passout)\s*(?:of|:)?\s*(202[4-9]|203[0-5])\b|"
+    r"\b(202[4-9]|203[0-5])\s*(?:batch|passout|graduating)\b)",
     re.IGNORECASE,
 )
 _YEAR_OF_STUDY_RE = re.compile(r"\b([1-5])(?:st|nd|rd|th)\s+year\b", re.IGNORECASE)
 _OPEN_TO_ALL_RE = re.compile(r"\bopen to all(?:\s+(?:students|branches|degrees))?\b", re.IGNORECASE)
+
+
+def _compile_skill_patterns() -> list[tuple[str, re.Pattern[str]]]:
+    patterns: list[tuple[str, re.Pattern[str]]] = []
+    for entry in DEFAULT_SKILLS:
+        terms = [entry["name"], *entry["aliases"]]
+        valid_terms: list[str] = []
+        for term in terms:
+            low = term.lower().strip()
+            # Skip short 1-2 character generic tokens unless punctuated (e.g. C++).
+            if len(low) <= 2 and low.isalnum():
+                continue
+            valid_terms.append(re.escape(low))
+        if valid_terms:
+            joined = "|".join(sorted(set(valid_terms), key=len, reverse=True))
+            patterns.append(
+                (
+                    entry["name"],
+                    re.compile(rf"(?<![a-z0-9])(?:{joined})(?![a-z0-9])", re.IGNORECASE),
+                )
+            )
+    return patterns
+
+
+_SAFE_SKILL_PATTERNS = _compile_skill_patterns()
+
+
+def extract_skills_from_text(text_blob: str | None) -> list[str]:
+    """Deterministically detect curated skills mentioned in job text."""
+    if not text_blob or not text_blob.strip():
+        return []
+    matched: list[str] = []
+    lowered = text_blob.lower()
+    for skill_name, pattern in _SAFE_SKILL_PATTERNS:
+        if pattern.search(lowered):
+            matched.append(skill_name)
+    return matched
 
 
 @dataclass(frozen=True, slots=True)
@@ -96,6 +155,11 @@ class ExtractedOpportunity:
     is_rolling: bool
     deadline_ambiguous: bool
     location: str | None
+    country: str | None
+    state: str | None
+    city: str | None
+    geographic_scope: str | None
+    is_india: bool
     work_mode: str | None
     compensation_text: str | None
     application_url: str | None
@@ -104,6 +168,8 @@ class ExtractedOpportunity:
     skills_raw: list[str]
     extraction_warnings: list[str]
     provenance: dict[str, Any]
+    event_starts_at_raw: str | None = None
+    event_ends_at_raw: str | None = None
 
 
 def parse_deadline_text(raw_text: str | None) -> ParsedDeadline:
@@ -123,6 +189,33 @@ def parse_deadline_text(raw_text: str | None) -> ParsedDeadline:
             False,
             [f"Relative or vague deadline '{cleaned}' ignored; deadline kept NULL"],
         )
+
+    # Explicit MMM DD, YYYY HH:MM AM/PM <TZ> (e.g. 'Dec 13, 2026 11:59 PM IST')
+    tz_time_match = _MONTH_DAY_YEAR_TIME_TZ_RE.search(cleaned)
+    tz_time_match = _MONTH_DAY_YEAR_TIME_TZ_RE.search(cleaned)
+    if tz_time_match:
+        month_num = _MONTH_MAP.get(tz_time_match.group(1).lower())
+        tz_obj = _TZ_OFFSETS.get(tz_time_match.group(7).upper())
+        if month_num and tz_obj:
+            try:
+                hour = int(tz_time_match.group(4))
+                minute = int(tz_time_match.group(5))
+                ampm = tz_time_match.group(6).upper()
+                if ampm == "PM" and hour != 12:
+                    hour += 12
+                elif ampm == "AM" and hour == 12:
+                    hour = 0
+                dt = datetime(
+                    int(tz_time_match.group(3)),
+                    month_num,
+                    int(tz_time_match.group(2)),
+                    hour,
+                    minute,
+                    tzinfo=tz_obj,
+                )
+                return ParsedDeadline(dt.astimezone(UTC_ZONE), True, False, False, [])
+            except ValueError:
+                pass
 
     # Full ISO-8601 timestamp with time component (e.g., 2026-12-20T18:00:00Z)
     if "T" in cleaned or re.search(r"\d{2}:\d{2}", cleaned):
@@ -196,6 +289,35 @@ def parse_deadline_text(raw_text: str | None) -> ParsedDeadline:
     )
 
 
+_STRICT_SHORT_DEGREE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    (
+        "be",
+        re.compile(
+            r"(?<![A-Za-z0-9])(?:B\.E\.?|BE(?:\s*/|\s+or\s+B\.?Tech|\s+in\b|\s+degree|\s+students|\s+graduates))(?![A-Za-z0-9])"
+        ),
+    ),
+    (
+        "me",
+        re.compile(
+            r"(?<![A-Za-z0-9])(?:M\.E\.?|ME(?:\s*/|\s+or\s+M\.?Tech|\s+in\b|\s+degree|\s+students|\s+graduates))(?![A-Za-z0-9])"
+        ),
+    ),
+    ("ba", re.compile(r"(?<![A-Za-z0-9])B\.A\.?(?![A-Za-z0-9])")),
+    ("ma", re.compile(r"(?<![A-Za-z0-9])M\.A\.?(?![A-Za-z0-9])")),
+)
+
+_STRICT_SHORT_BRANCH_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("cse", re.compile(r"(?<![A-Za-z0-9])CS(?![A-Za-z0-9])")),
+    (
+        "ai_ml",
+        re.compile(
+            r"(?<![A-Za-z0-9])AI\s*(?:/|&|-|\band\b)\s*ML(?![A-Za-z0-9])",
+            re.IGNORECASE,
+        ),
+    ),
+)
+
+
 def extract_eligibility_rules(text_blob: str | None) -> dict[str, Any]:
     """Deterministically extract degree, branch, year, and open_to_all rules from text."""
     if not text_blob or not text_blob.strip():
@@ -208,7 +330,13 @@ def extract_eligibility_rules(text_blob: str | None) -> dict[str, Any]:
         rules["open_to_all"] = True
 
     degrees: list[str] = []
+    for canonical, strict_pattern in _STRICT_SHORT_DEGREE_PATTERNS:
+        if strict_pattern.search(text_blob) and canonical not in degrees:
+            degrees.append(canonical)
     for phrase, canonical in DEGREE_ALIASES.items():
+        # Skip short ambiguous 2-letter tokens (`be`, `me`, `ba`, `ma`) from loose prose scans.
+        if len(phrase) <= 2:
+            continue
         if re.search(rf"(?<![a-z0-9]){re.escape(phrase)}(?![a-z0-9])", normalized):
             if canonical not in degrees:
                 degrees.append(canonical)
@@ -216,9 +344,12 @@ def extract_eligibility_rules(text_blob: str | None) -> dict[str, Any]:
         rules["degrees"] = sorted(degrees)
 
     branches: list[str] = []
+    for canonical, strict_pattern in _STRICT_SHORT_BRANCH_PATTERNS:
+        if strict_pattern.search(text_blob) and canonical not in branches:
+            branches.append(canonical)
     for phrase, canonical in BRANCH_ALIASES.items():
-        # Skip short ambiguous 2-letter tokens unless exact cs/ai phrase
-        if len(phrase) <= 2 and phrase not in {"cs", "ai"}:
+        # Skip short ambiguous 2-letter tokens (`ai`, `cs`, `ds`, `it`, `ee`, `me`, `ce`) on prose.
+        if len(phrase) <= 2:
             continue
         if re.search(rf"(?<![a-z0-9]){re.escape(phrase)}(?![a-z0-9])", normalized):
             if canonical not in branches:
@@ -226,7 +357,13 @@ def extract_eligibility_rules(text_blob: str | None) -> dict[str, Any]:
     if branches:
         rules["branches"] = sorted(branches)
 
-    grad_years = sorted({int(m.group(1)) for m in _GRAD_YEAR_RE.finditer(text_blob)})
+    grad_years = sorted(
+        {
+            int(m.group(1) or m.group(2))
+            for m in _GRAD_YEAR_RE.finditer(text_blob)
+            if (m.group(1) or m.group(2))
+        }
+    )
     if grad_years:
         rules["graduation_years"] = grad_years
 
@@ -261,12 +398,48 @@ def extract_opportunity_fields(
     if category_slug is None and title:
         category_slug = normalize_category_slug(title, default_slug=default_category_slug)
 
-    location = clean_plain_text(entry.location, max_length=160)
+    raw_location = clean_plain_text(entry.location, max_length=160)
     work_mode = normalize_work_mode(entry.work_mode_raw)
-    if work_mode is None and location:
-        work_mode = normalize_work_mode(location)
+    if work_mode is None and raw_location:
+        work_mode = normalize_work_mode(raw_location)
+
+    geo = classify_and_normalize_geography(
+        location=raw_location,
+        work_mode=work_mode,
+        raw_country=entry.country_raw,
+        raw_state=entry.state_raw,
+        raw_city=entry.city_raw,
+        context_text=" ".join(p for p in (title, description, eligibility_text) if p),
+    )
 
     compensation_text = clean_plain_text(entry.compensation_text, max_length=200)
+    if compensation_text is None and description:
+        comp_match = _COMPENSATION_SNIPPET_RE.search(description)
+        if comp_match:
+            preceding = description[max(0, comp_match.start() - 35) : comp_match.start()].lower()
+            is_fee_context = any(
+                fee_kw in preceding
+                for fee_kw in (
+                    "registration fee",
+                    "entry fee",
+                    "participation fee",
+                    "application fee",
+                )
+            )
+            candidate_comp = clean_plain_text(comp_match.group(0), max_length=120)
+            if (
+                not is_fee_context
+                and candidate_comp
+                and any(ch.isdigit() for ch in candidate_comp)
+                and len(candidate_comp) >= 4
+            ):
+                # Ignore tiny 1-2 digit currency noise unless paired with a period/pool keyword
+                digits_only = "".join(c for c in candidate_comp if c.isdigit())
+                if len(digits_only) >= 3 or any(
+                    kw in candidate_comp.lower()
+                    for kw in ("month", "year", "stipend", "prize", "pool")
+                ):
+                    compensation_text = candidate_comp
 
     contact_info = clean_plain_text(entry.contact_info, max_length=200)
     if contact_info is None and description:
@@ -282,6 +455,12 @@ def extract_opportunity_fields(
             seen_skills.add(cleaned_skill.lower())
             skills_raw.append(cleaned_skill)
 
+    skill_blob = " ".join(part for part in (title, description, eligibility_text) if part)
+    for inferred_skill in extract_skills_from_text(skill_blob or None):
+        if inferred_skill.lower() not in seen_skills:
+            seen_skills.add(inferred_skill.lower())
+            skills_raw.append(inferred_skill)
+
     provenance = {
         "source_name": source_name,
         "external_id": entry.external_id,
@@ -289,6 +468,8 @@ def extract_opportunity_fields(
         "content_type": entry.content_type,
         "published_at_raw": entry.published_at_raw,
         "deadline_raw": entry.deadline_raw,
+        **({"event_starts_at": entry.event_starts_at_raw} if entry.event_starts_at_raw else {}),
+        **({"event_ends_at": entry.event_ends_at_raw} if entry.event_ends_at_raw else {}),
     }
 
     return ExtractedOpportunity(
@@ -303,7 +484,12 @@ def extract_opportunity_fields(
         deadline_has_time=deadline_parsed.deadline_has_time,
         is_rolling=deadline_parsed.is_rolling,
         deadline_ambiguous=deadline_parsed.ambiguous,
-        location=location,
+        location=geo.location,
+        country=geo.country,
+        state=geo.state,
+        city=geo.city,
+        geographic_scope=geo.geographic_scope,
+        is_india=geo.is_india,
         work_mode=work_mode,
         compensation_text=compensation_text,
         application_url=clean_plain_text(entry.application_url, max_length=2048),
@@ -312,4 +498,6 @@ def extract_opportunity_fields(
         skills_raw=skills_raw,
         extraction_warnings=list(deadline_parsed.warnings),
         provenance=provenance,
+        event_starts_at_raw=entry.event_starts_at_raw,
+        event_ends_at_raw=entry.event_ends_at_raw,
     )

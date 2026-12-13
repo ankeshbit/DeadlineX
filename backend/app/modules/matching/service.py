@@ -563,30 +563,30 @@ def _build_matches_cursor(
             "id": str(opp_row.id),
         }
     elif sort == "newest":
-        assert opp_row.published_at is not None
+        published_val = opp_row.published_at or opp_row.created_at
         payload = {
             "sort": "newest",
-            "published_at": opp_row.published_at.isoformat(),
+            "published_at": published_val.isoformat(),
             "id": str(opp_row.id),
         }
     elif sort == "relevance":
-        assert opp_row.published_at is not None
+        published_val = opp_row.published_at or opp_row.created_at
         payload = {
             "sort": "relevance",
             "tier": ELIGIBILITY_RANK.get(match_row.eligibility_status, 4),
             "score": match_row.score,
             "is_null": opp_row.deadline_at is None,
             "deadline_at": opp_row.deadline_at.isoformat() if opp_row.deadline_at else None,
-            "published_at": opp_row.published_at.isoformat(),
+            "published_at": published_val.isoformat(),
             "id": str(opp_row.id),
         }
     else:
-        assert opp_row.published_at is not None
+        published_val = opp_row.published_at or opp_row.created_at
         payload = {
             "sort": "score",
             "score": match_row.score,
             "tier": ELIGIBILITY_RANK.get(match_row.eligibility_status, 4),
-            "published_at": opp_row.published_at.isoformat(),
+            "published_at": published_val.isoformat(),
             "id": str(opp_row.id),
         }
     return encode_cursor(payload, secret)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from datetime import datetime
 from urllib.parse import urlsplit
@@ -9,6 +10,11 @@ from urllib.parse import urlsplit
 from app.ingestion.fetcher import SSRFBlockedError, validate_public_http_url
 
 _URL_SHORTENERS = frozenset({"bit.ly", "tinyurl.com", "t.co", "goo.gl", "ow.ly", "rb.gy", "is.gd"})
+_FREE_REG_FEE_RE = re.compile(
+    r"\b(?:zero|no|without(?:\s+any)?)\s+registration\s+fees?\b|"
+    r"\bregistration\s+fees?\s*(?::|-|is|are)?\s*(?:free|nil|none|0|₹\s*0)\b",
+    re.IGNORECASE,
+)
 _SCAM_PHRASES = (
     "pay to apply",
     "registration fee",
@@ -100,6 +106,8 @@ def validate_candidate(
     combined_text = f"{title or ''} {description or ''}".lower()
     for phrase in _SCAM_PHRASES:
         if phrase in combined_text:
+            if phrase == "registration fee" and _FREE_REG_FEE_RE.search(combined_text):
+                continue
             warnings.append(f"Flagged suspicious phrase '{phrase}' — verify legitimacy")
 
     return ValidationResult(

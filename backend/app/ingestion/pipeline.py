@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -20,9 +21,11 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings, get_settings
-from app.core.errors import AppError, ConflictError, NotFoundError
+from app.core.errors import AppError, ConflictError, NotFoundError, RateLimitedError
+from app.core.rate_limit import enforce_rate_limit
 from app.core.time import utcnow
 from app.ingestion.confidence import score_extracted_candidate
+from app.ingestion.connectors.api import JsonApiConnector, build_paginated_url
 from app.ingestion.connectors.base import ConnectorConfigError, RawEntry, get_connector
 from app.ingestion.deduplicator import detect_duplicate_opportunity
 from app.ingestion.extractor import ExtractedOpportunity, extract_opportunity_fields
@@ -39,6 +42,7 @@ from app.ingestion.normalizer import (
 )
 from app.ingestion.validator import validate_candidate
 from app.modules.catalog.models import Category, Skill
+from app.modules.matching import service as matching_service
 from app.modules.opportunities.models import (
     Opportunity,
     OpportunitySkill,
@@ -46,6 +50,7 @@ from app.modules.opportunities.models import (
     OpportunityVerification,
 )
 from app.modules.opportunities.service import compute_content_hash
+from app.modules.reminders import service as reminders_service
 from app.modules.sources.models import (
     ExtractionJob,
     OpportunityRawItem,
@@ -179,6 +184,150 @@ def _resolve_skill_ids(db: Session, *, raw_skills: list[str]) -> list[UUID]:
     return matched
 
 
+def _sync_same_source_opportunity(
+    db: Session,
+    *,
+    opp: Opportunity,
+    source: OpportunitySource,
+    extracted: ExtractedOpportunity,
+    opp_content_hash: str,
+    confidence_score: Decimal,
+    field_confidence: dict[str, float],
+    now: datetime,
+) -> bool:
+    """Apply conservative updates to an existing opportunity owned by the same source."""
+    opp.last_checked_at = now
+    if opp.primary_source_id != source.id:
+        return False
+    if opp.archived_at is not None or opp.verification_status in {"rejected", "expired"}:
+        return False
+
+    changes: dict[str, Any] = {}
+    edited_verifications = db.scalars(
+        select(OpportunityVerification).where(
+            OpportunityVerification.opportunity_id == opp.id,
+            OpportunityVerification.actor_user_id.is_not(None),
+            OpportunityVerification.action == "edited",
+        )
+    ).all()
+    admin_edited_fields: set[str] = set()
+    for ver in edited_verifications:
+        if isinstance(ver.changes, dict):
+            admin_edited_fields.update(str(k) for k in ver.changes.keys())
+
+    def _maybe_set(attr: str, new_val: Any) -> None:
+        if new_val is None:
+            return
+        old_val = getattr(opp, attr)
+        if attr in admin_edited_fields and old_val not in (None, "", {}):
+            # Preserve fields explicitly curated/corrected by an admin.
+            return
+        if attr in {"description", "eligibility_text"} and isinstance(old_val, str) and old_val:
+            if isinstance(new_val, str) and len(new_val) < max(60, int(len(old_val) * 0.4)):
+                return
+        if old_val != new_val:
+            changes[attr] = {
+                "old": old_val.isoformat() if isinstance(old_val, datetime) else old_val,
+                "new": new_val.isoformat() if isinstance(new_val, datetime) else new_val,
+            }
+            setattr(opp, attr, new_val)
+
+    _maybe_set("title", extracted.title)
+    if extracted.organization:
+        prev_org = opp.organization
+        _maybe_set("organization", extracted.organization)
+        if opp.organization != prev_org:
+            opp.organization_normalized = normalize_organization(opp.organization)
+    _maybe_set("description", extracted.description)
+    _maybe_set("summary", extracted.summary)
+    _maybe_set("eligibility_text", extracted.eligibility_text)
+    if extracted.eligibility:
+        _maybe_set("eligibility", dict(extracted.eligibility))
+    _maybe_set("location", extracted.location)
+    _maybe_set("country", extracted.country)
+    _maybe_set("geographic_scope", extracted.geographic_scope)
+    _maybe_set("work_mode", extracted.work_mode)
+    if (
+        extracted.compensation_text
+        and opp.compensation_text is None
+        and "compensation_text" not in admin_edited_fields
+    ):
+        _maybe_set("compensation_text", extracted.compensation_text)
+
+    deadline_admin_edited = "deadline_at" in admin_edited_fields
+    deadline_changed = False
+    if extracted.deadline_at is not None:
+        if (opp.deadline_at is None or not deadline_admin_edited) and (
+            opp.deadline_at != extracted.deadline_at
+            or opp.deadline_has_time != extracted.deadline_has_time
+        ):
+            changes["deadline_at"] = {
+                "old": opp.deadline_at.isoformat() if opp.deadline_at else None,
+                "new": extracted.deadline_at.isoformat(),
+            }
+            opp.deadline_at = extracted.deadline_at
+            opp.deadline_has_time = extracted.deadline_has_time
+            opp.is_rolling = False
+            deadline_changed = True
+    elif (
+        extracted.is_rolling
+        and opp.deadline_at is None
+        and not opp.is_rolling
+        and not deadline_admin_edited
+    ):
+        changes["is_rolling"] = {"old": False, "new": True}
+        opp.is_rolling = True
+        deadline_changed = True
+
+    skill_ids = _resolve_skill_ids(db, raw_skills=extracted.skills_raw)
+    existing_skill_ids = set(
+        db.scalars(
+            select(OpportunitySkill.skill_id).where(OpportunitySkill.opportunity_id == opp.id)
+        ).all()
+    )
+    added_skills = [sid for sid in skill_ids if sid not in existing_skill_ids]
+    for skill_id in added_skills:
+        db.add(
+            OpportunitySkill(
+                opportunity_id=opp.id,
+                skill_id=skill_id,
+                is_required=False,
+            )
+        )
+
+    if not changes and not added_skills:
+        return False
+
+    opp.content_hash = opp_content_hash
+    opp.confidence_score = confidence_score
+    opp.field_confidence = field_confidence
+    opp.version += 1
+    opp.updated_at = now
+    db.add(
+        OpportunityVerification(
+            opportunity_id=opp.id,
+            actor_user_id=None,
+            action="edited",
+            from_status=opp.verification_status,
+            to_status=opp.verification_status,
+            changes=changes or {"skills_added": len(added_skills)},
+            reason=f"Automatically updated from source '{source.name}'",
+        )
+    )
+    db.flush()
+
+    if deadline_changed:
+        reminders_service.reconcile_reminders_for_opportunity(
+            db,
+            opportunity_id=opp.id,
+            reason="Deadline updated from automated source synchronization",
+            notify_deadline_change=True,
+            now=now,
+        )
+    matching_service.refresh_matches_for_opportunity(db, opportunity_id=opp.id)
+    return True
+
+
 def _serialize_extracted_snapshot(
     extracted: ExtractedOpportunity,
     *,
@@ -204,8 +353,15 @@ def _serialize_extracted_snapshot(
         "is_rolling": extracted.is_rolling,
         "deadline_ambiguous": extracted.deadline_ambiguous,
         "location": extracted.location,
+        "country": extracted.country,
+        "state": extracted.state,
+        "city": extracted.city,
+        "geographic_scope": extracted.geographic_scope,
+        "is_india": extracted.is_india,
         "work_mode": extracted.work_mode,
         "compensation_text": extracted.compensation_text,
+        "event_starts_at": extracted.event_starts_at_raw,
+        "event_ends_at": extracted.event_ends_at_raw,
         "application_url": extracted.application_url,
         "source_url": extracted.source_url,
         "contact_info": extracted.contact_info,
@@ -308,6 +464,11 @@ def _process_raw_entry(
     )
 
     if existing_raw is not None and existing_raw.content_hash == raw_hash:
+        if existing_raw.opportunity_id is not None:
+            unchanged_opp = db.get(Opportunity, existing_raw.opportunity_id)
+            if unchanged_opp is not None:
+                unchanged_opp.last_checked_at = now
+                db.flush()
         run.duplicates_detected += 1
         return PipelineStageOutcome(
             raw_entry=entry,
@@ -426,6 +587,9 @@ def _process_raw_entry(
         source_url=clean_source_url,
         content_hash=opp_content_hash,
         deadline_at=extracted.deadline_at,
+        location=extracted.location,
+        country=extracted.country,
+        category_slug=extracted.category_slug,
     )
 
     snapshot = _serialize_extracted_snapshot(
@@ -440,8 +604,21 @@ def _process_raw_entry(
     )
 
     if dup.exact_opportunity_id is not None:
-        # Exact match against an active/verified/pending listing: preserve existing record.
         raw_item.opportunity_id = dup.exact_opportunity_id
+        existing_opp = db.get(Opportunity, dup.exact_opportunity_id)
+        updated = False
+        if existing_opp is not None:
+            updated = _sync_same_source_opportunity(
+                db,
+                opp=existing_opp,
+                source=source,
+                extracted=extracted,
+                opp_content_hash=opp_content_hash,
+                confidence_score=confidence.score,
+                field_confidence=confidence.field_confidence,
+                now=now,
+            )
+
         job = ExtractionJob(
             raw_item_id=raw_item.id,
             status="succeeded",
@@ -455,7 +632,11 @@ def _process_raw_entry(
         )
         db.add(job)
         db.flush()
-        run.duplicates_detected += 1
+        if updated:
+            if existing_raw is None:
+                run.items_changed += 1
+        else:
+            run.duplicates_detected += 1
         return PipelineStageOutcome(
             raw_entry=entry,
             extracted=extracted,
@@ -467,7 +648,7 @@ def _process_raw_entry(
             duplicate_match_type=dup.match_type,
             duplicate_candidate_id=dup.candidate_opportunity_id,
             exact_duplicate_id=dup.exact_opportunity_id,
-            disposition="duplicate_existing",
+            disposition="updated_existing" if updated else "duplicate_existing",
         )
 
     job = ExtractionJob(
@@ -504,11 +685,48 @@ def _process_raw_entry(
             deadline_has_time=extracted.deadline_has_time,
             is_rolling=extracted.is_rolling,
             location=extracted.location,
+            country=extracted.country,
+            geographic_scope=extracted.geographic_scope,
             work_mode=extracted.work_mode,
             compensation_text=extracted.compensation_text,
             attributes={
                 "provenance": extracted.provenance,
+                **(
+                    {
+                        "geography": {
+                            "country": extracted.country,
+                            "state": extracted.state,
+                            "city": extracted.city,
+                            "geographic_scope": extracted.geographic_scope,
+                            "is_india": extracted.is_india,
+                        }
+                    }
+                    if any(
+                        (
+                            extracted.country,
+                            extracted.state,
+                            extracted.city,
+                            extracted.geographic_scope,
+                        )
+                    )
+                    else {}
+                ),
+                **(
+                    {
+                        "event_schedule": {
+                            "starts_at": extracted.event_starts_at_raw,
+                            "ends_at": extracted.event_ends_at_raw,
+                        }
+                    }
+                    if (extracted.event_starts_at_raw or extracted.event_ends_at_raw)
+                    else {}
+                ),
                 **({"contact_info": extracted.contact_info} if extracted.contact_info else {}),
+                **(
+                    {"source_published_at": extracted.provenance["published_at_raw"]}
+                    if extracted.provenance.get("published_at_raw")
+                    else {}
+                ),
             },
             application_url=app_url,
             source_url=clean_source_url,
@@ -591,6 +809,77 @@ def _process_raw_entry(
     )
 
 
+def _reconcile_removed_source_opportunities(
+    db: Session,
+    *,
+    source: OpportunitySource,
+    seen_external_ids: set[str],
+    now: datetime,
+) -> int:
+    """Mark opportunities closed/expired when absent from a clean non-truncated HTTP 200 snapshot.
+
+    Never deletes historical opportunities, applications, bookmarks, or verification logs.
+    """
+    stmt = (
+        select(Opportunity)
+        .join(OpportunityRawItem, OpportunityRawItem.opportunity_id == Opportunity.id)
+        .where(
+            OpportunityRawItem.source_id == source.id,
+            OpportunityRawItem.external_id.is_not(None),
+            Opportunity.primary_source_id == source.id,
+            Opportunity.archived_at.is_(None),
+            Opportunity.verification_status.in_(("verified", "reported", "pending_verification")),
+        )
+    )
+    if seen_external_ids:
+        stmt = stmt.where(OpportunityRawItem.external_id.notin_(seen_external_ids))
+
+    missing_opps = list(db.scalars(stmt.distinct()).all())
+    retired_count = 0
+    for opp in missing_opps:
+        prev_status = opp.verification_status
+        prev_link_status = opp.link_status
+        opp.verification_status = "expired"
+        opp.link_status = "broken"
+        opp.last_checked_at = now
+        opp.version += 1
+        opp.updated_at = now
+        db.add(
+            OpportunityVerification(
+                opportunity_id=opp.id,
+                actor_user_id=None,
+                action="expired",
+                from_status=prev_status,
+                to_status="expired",
+                changes={"link_status": {"old": prev_link_status, "new": "broken"}},
+                reason=f"Listing no longer present on source '{source.name}'",
+            )
+        )
+        pending_subs = db.scalars(
+            select(OpportunitySubmission).where(
+                OpportunitySubmission.opportunity_id == opp.id,
+                OpportunitySubmission.source_id == source.id,
+                OpportunitySubmission.status == "pending",
+            )
+        ).all()
+        for sub in pending_subs:
+            sub.status = "rejected"
+            sub.reviewed_at = now
+            sub.notes = "Automatically closed: listing removed from upstream source feed"
+            sub.updated_at = now
+        db.flush()
+        if prev_status in {"verified", "reported"}:
+            reminders_service.cancel_reminders_for_opportunity(
+                db,
+                opportunity_id=opp.id,
+                reason="Listing removed from upstream source feed",
+                now=now,
+            )
+            matching_service.refresh_matches_for_opportunity(db, opportunity_id=opp.id)
+        retired_count += 1
+    return retired_count
+
+
 def run_source_ingestion(
     db: Session,
     *,
@@ -668,37 +957,154 @@ def run_source_ingestion(
         source.last_attempted_at = now
 
         try:
-            fetch_result: FetchResult = active_fetcher.fetch(
-                source.base_url,
-                respect_robots=True,
-                etag=source.etag,
-                last_modified=source.last_modified,
+            max_items_cfg = int(
+                (source.config or {}).get("max_items")
+                or (100 if source.source_type == "api" else 50)
             )
-            run.http_status = fetch_result.status_code
-            run.retry_count = fetch_result.retry_count
-            source.robots_checked_at = utcnow()
-
-            if fetch_result.not_modified:
-                run.status = "completed"
-                run.finished_at = utcnow()
-                source.last_success_at = run.finished_at
-                source.consecutive_failures = 0
-                db.flush()
-                _recompute_source_reliability(source, db)
-                db.commit()
-                db.refresh(run)
-                return IngestionRunSummary(run=run, outcomes=outcomes)
-
-            if fetch_result.etag:
-                source.etag = fetch_result.etag
-            if fetch_result.last_modified:
-                source.last_modified = fetch_result.last_modified
-
-            entries = connector.parse(
-                body_text=fetch_result.body_text,
-                base_url=fetch_result.final_url,
-                config=source.config,
+            pagination_cfg = (
+                (source.config or {}).get("pagination")
+                if isinstance((source.config or {}).get("pagination"), dict)
+                else None
             )
+            use_pagination = (
+                pagination_cfg is not None
+                and isinstance(connector, JsonApiConnector)
+                and int(pagination_cfg.get("max_pages", 1)) > 1
+            )
+
+            entries: list[RawEntry] = []
+            pagination_truncated = False
+
+            if not use_pagination:
+                enforce_rate_limit(
+                    resolved_settings,
+                    scope="ingestion_source_fetch",
+                    subject_id=str(source.id),
+                    max_requests=source.rate_limit_per_minute,
+                    window_seconds=60,
+                    message=f"Source '{source.name}' exceeded its per-minute fetch rate limit.",
+                )
+                fetch_result: FetchResult = active_fetcher.fetch(
+                    source.base_url,
+                    respect_robots=True,
+                    etag=source.etag,
+                    last_modified=source.last_modified,
+                )
+                run.http_status = fetch_result.status_code
+                run.retry_count = fetch_result.retry_count
+                source.robots_checked_at = utcnow()
+
+                if fetch_result.not_modified:
+                    run.status = "completed"
+                    run.finished_at = utcnow()
+                    source.last_success_at = run.finished_at
+                    source.consecutive_failures = 0
+                    db.flush()
+                    _recompute_source_reliability(source, db)
+                    db.commit()
+                    db.refresh(run)
+                    return IngestionRunSummary(run=run, outcomes=outcomes)
+
+                if fetch_result.etag:
+                    source.etag = fetch_result.etag
+                if fetch_result.last_modified:
+                    source.last_modified = fetch_result.last_modified
+
+                entries = connector.parse(
+                    body_text=fetch_result.body_text,
+                    base_url=fetch_result.final_url,
+                    config=source.config,
+                )
+            else:
+                assert pagination_cfg is not None
+                assert isinstance(connector, JsonApiConnector)
+                page_param = str(pagination_cfg.get("param", "page"))
+                start_page = int(pagination_cfg.get("start", 1))
+                max_pages = int(pagination_cfg.get("max_pages", 1))
+                per_page_param = (
+                    str(pagination_cfg["per_page_param"])
+                    if pagination_cfg.get("per_page_param")
+                    else None
+                )
+                per_page_val = (
+                    int(pagination_cfg["per_page"])
+                    if pagination_cfg.get("per_page") is not None
+                    else None
+                )
+                seen_page_ext_ids: set[str] = set()
+                for page_offset in range(max_pages):
+                    if len(entries) >= max_items_cfg:
+                        pagination_truncated = True
+                        break
+                    page_num = start_page + page_offset
+                    if page_offset > 0 and source.rate_limit_per_minute < 30:
+                        time.sleep(
+                            min(1.5, max(0.25, 60.0 / max(1, source.rate_limit_per_minute) / 4.0))
+                        )
+                    page_url = build_paginated_url(
+                        source.base_url,
+                        param=page_param,
+                        page=page_num,
+                        per_page_param=per_page_param,
+                        per_page=per_page_val,
+                    )
+                    try:
+                        enforce_rate_limit(
+                            resolved_settings,
+                            scope="ingestion_source_fetch",
+                            subject_id=str(source.id),
+                            max_requests=source.rate_limit_per_minute,
+                            window_seconds=60,
+                            message=(
+                                f"Source '{source.name}' exceeded its per-minute fetch rate limit."
+                            ),
+                        )
+                        page_res = active_fetcher.fetch(
+                            page_url,
+                            respect_robots=True,
+                        )
+                    except (IngestionFetchError, RateLimitedError) as page_exc:
+                        if page_offset == 0:
+                            raise
+                        pagination_truncated = True
+                        run_errors.append(
+                            {
+                                "stage": "fetch_page",
+                                "page": page_num,
+                                "url": page_url,
+                                "error": str(page_exc),
+                            }
+                        )
+                        break
+
+                    if page_offset == 0:
+                        run.http_status = page_res.status_code
+                        source.robots_checked_at = utcnow()
+                    run.retry_count += page_res.retry_count
+
+                    raw_count = connector.inspect_raw_items_count(
+                        body_text=page_res.body_text, config=source.config
+                    )
+                    page_entries = connector.parse(
+                        body_text=page_res.body_text,
+                        base_url=page_res.final_url,
+                        config=source.config,
+                    )
+                    for item in page_entries:
+                        if len(entries) >= max_items_cfg:
+                            pagination_truncated = True
+                            break
+                        if item.external_id:
+                            if item.external_id in seen_page_ext_ids:
+                                continue
+                            seen_page_ext_ids.add(item.external_id)
+                        entries.append(item)
+
+                    if raw_count == 0 or (per_page_val is not None and raw_count < per_page_val):
+                        break
+                    if page_offset == max_pages - 1 and raw_count > 0:
+                        pagination_truncated = True
+
             run.items_found = len(entries)
 
             for idx, entry in enumerate(entries):
@@ -728,6 +1134,22 @@ def run_source_ingestion(
                         }
                     )
 
+            seen_ext_ids = {e.external_id for e in entries if e.external_id}
+            is_partial_cfg = bool((source.config or {}).get("partial_snapshot"))
+            if (
+                not run_errors
+                and not pagination_truncated
+                and not is_partial_cfg
+                and len(entries) < max_items_cfg
+                and bool(seen_ext_ids)
+            ):
+                _reconcile_removed_source_opportunities(
+                    db,
+                    source=source,
+                    seen_external_ids=seen_ext_ids,
+                    now=now,
+                )
+
             run.errors = run_errors or None
             if run_errors and run.items_parsed > 0:
                 run.status = "partial"
@@ -736,6 +1158,19 @@ def run_source_ingestion(
             run.finished_at = utcnow()
             source.last_success_at = run.finished_at
             source.consecutive_failures = 0
+            db.flush()
+            _recompute_source_reliability(source, db)
+            db.commit()
+            db.refresh(run)
+            return IngestionRunSummary(run=run, outcomes=outcomes)
+
+        except RateLimitedError as rl_exc:
+            finish_ts = utcnow()
+            run.status = "rate_limited"
+            run.http_status = 429
+            run.error_message = rl_exc.message
+            run.errors = [{"stage": "rate_limit", "error": rl_exc.message}]
+            run.finished_at = finish_ts
             db.flush()
             _recompute_source_reliability(source, db)
             db.commit()

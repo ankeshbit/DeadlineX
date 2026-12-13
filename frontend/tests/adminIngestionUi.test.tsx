@@ -176,6 +176,9 @@ describe("Admin Ingestion UI workflows", () => {
       if (url.endsWith("/v1/me")) return jsonResp(ADMIN_ME);
       if (url.endsWith("/v1/categories")) return jsonResp({ items: [CAT_INTERNSHIPS] });
 
+      if (url.includes("/v1/admin/ingestion/submissions") && method === "GET") {
+        return jsonResp({ items: [], total: 3, limit: 1, offset: 0 });
+      }
       if (url.includes("/v1/admin/sources") && method === "GET") {
         if (url.endsWith(`/v1/admin/sources/${sourceId}/runs`) || url.includes(`/${sourceId}/runs`)) {
           return jsonResp({ items: runsBySource[sourceId] ?? [], total: 1, limit: 20, offset: 0 });
@@ -229,6 +232,9 @@ describe("Admin Ingestion UI workflows", () => {
 
     expect(await screen.findByText("Careers RSS Feed")).toBeInTheDocument();
     expect(screen.getByText(/100% rel/i)).toBeInTheDocument();
+    expect(screen.getByText("Active Sources")).toBeInTheDocument();
+    expect(await screen.findByText("3")).toBeInTheDocument();
+    expect(screen.getByText(/2 fetched · 1 new/i)).toBeInTheDocument();
 
     // Select source to view run history and trigger a manual run
     fireEvent.click(screen.getByText("Careers RSS Feed"));
@@ -549,5 +555,147 @@ describe("Admin Ingestion UI workflows", () => {
         expect.objectContaining({ method: "POST" }),
       );
     });
+  });
+
+  it("displays extracted description/skills and preserves deadline_has_time on approval", async () => {
+    const subId = "cdcdcdcd-cdcd-cdcd-cdcd-cdcdcdcdcdcd";
+    const oppId = "edededed-eded-eded-eded-edededededed";
+    const exactSub: SubmissionDetailOut = {
+      id: subId,
+      submission_kind: "automated",
+      source_id: null,
+      source_name: "Groww Greenhouse API",
+      source_run_id: null,
+      raw_item_id: null,
+      extraction_job_id: null,
+      duplicate_candidate_id: null,
+      opportunity_id: oppId,
+      url: "https://boards.greenhouse.io/groww/jobs/123",
+      title: "Frontend Engineering Intern",
+      notes: null,
+      status: "pending",
+      confidence_score: "0.900",
+      confidence_reasons: [],
+      validation_warnings: [],
+      validation_errors: [],
+      reviewed_by: null,
+      reviewed_at: null,
+      created_at: "2026-12-06T09:05:00Z",
+      updated_at: "2026-12-06T09:05:00Z",
+      opportunity: {
+        id: oppId,
+        title: "Frontend Engineering Intern",
+        organization: "Groww",
+        organization_normalized: "groww",
+        category: CAT_INTERNSHIPS,
+        summary: "React & TypeScript intern in Bengaluru.",
+        description: "Build fast fintech student workflows using React and TypeScript.",
+        eligibility_text: "Open to B.Tech CSE 2027 batch",
+        eligibility: {},
+        opens_at: null,
+        deadline_at: "2026-12-20T12:30:00Z",
+        deadline_has_time: true,
+        is_rolling: false,
+        location: "Bengaluru, India",
+        work_mode: "onsite",
+        compensation_text: "INR 40,000 / month",
+        attributes: {},
+        application_url: "https://boards.greenhouse.io/groww/jobs/123",
+        source_url: "https://boards.greenhouse.io/groww/jobs/123",
+        canonical_url: "https://boards.greenhouse.io/groww/jobs/123",
+        verification_status: "pending_verification",
+        confidence_score: "0.900",
+        link_status: "unchecked",
+        published_at: null,
+        last_checked_at: null,
+        archived_at: null,
+        duplicate_of_id: null,
+        version: 1,
+        created_by: null,
+        updated_by: null,
+        created_at: "2026-12-06T09:05:00Z",
+        updated_at: "2026-12-06T09:05:00Z",
+        skills: [
+          {
+            id: "12121212-1212-1212-1212-121212121212",
+            name: "React",
+            slug: "react",
+            is_required: false,
+          },
+        ],
+      },
+      duplicate_candidate: null,
+      extracted: null,
+      raw_item: null,
+      extraction_job: null,
+    };
+
+    const approveBodies: Array<Record<string, unknown>> = [];
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url.endsWith("/v1/auth/sync")) {
+        return jsonResp({
+          id: ADMIN_ME.id,
+          email: ADMIN_ME.email,
+          email_verified: true,
+          role: "admin",
+          onboarding_completed: true,
+        });
+      }
+      if (url.endsWith("/v1/me")) return jsonResp(ADMIN_ME);
+      if (url.endsWith("/v1/categories")) return jsonResp({ items: [CAT_INTERNSHIPS] });
+      if (url.includes("/v1/admin/sources") && method === "GET") {
+        return jsonResp({ items: [], total: 0, limit: 50, offset: 0 });
+      }
+      if (url.includes("/v1/admin/ingestion/submissions") && method === "GET") {
+        if (url.endsWith(`/${subId}`)) return jsonResp(exactSub);
+        return jsonResp({
+          items: [exactSub],
+          total: 1,
+          limit: 50,
+          offset: 0,
+          summary: {
+            missing_deadline_count: 0,
+            missing_eligibility_count: 0,
+            duplicate_candidate_count: 0,
+            by_geographic_scope: { india: 1 },
+            by_category: { internships: 1 },
+          },
+        });
+      }
+      if (url.endsWith(`/${subId}/approve`) && method === "POST") {
+        approveBodies.push(JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>);
+        return jsonResp({ ...exactSub, status: "accepted" });
+      }
+      return jsonResp({ error: { code: "not_found", message: url } }, 404);
+    });
+
+    renderWithAdmin(fetchMock as unknown as typeof fetch, "/admin/ingestion");
+    fireEvent.click(await screen.findByText("Frontend Engineering Intern"));
+
+    expect(await screen.findByDisplayValue("INR 40,000 / month")).toBeInTheDocument();
+    expect(screen.getByDisplayValue("Open to B.Tech CSE 2027 batch")).toBeInTheDocument();
+    expect(screen.getByText("React")).toBeInTheDocument();
+    expect(screen.getByText("Showing 1–1 of 1")).toBeInTheDocument();
+    expect(screen.getByText("India: 1")).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("Filter submissions by region"), {
+      target: { value: "india" },
+    });
+    await waitFor(() => {
+      expect(
+        fetchMock.mock.calls.some(([u]) => String(u).includes("geographic_scope=india")),
+      ).toBe(true);
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Approve & Publish" }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm publish" }));
+
+    await waitFor(() => {
+      expect(approveBodies.length).toBe(1);
+    });
+    const edits = approveBodies[0].edits as Record<string, unknown>;
+    expect(edits).not.toHaveProperty("deadline_date");
   });
 });

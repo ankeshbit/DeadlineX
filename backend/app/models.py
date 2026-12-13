@@ -4,6 +4,7 @@ from app.core.db import Base
 from app.modules.admin.models import AuditLog
 from app.modules.analytics.models import Event
 from app.modules.applications.models import Application, ApplicationStatusHistory
+from app.modules.audit.models import OpportunityAudit
 from app.modules.catalog.models import Category, Skill
 from app.modules.matching.models import UserOpportunityMatch
 from app.modules.notifications.models import Notification, NotificationPreference
@@ -36,6 +37,7 @@ __all__ = [
     "Notification",
     "NotificationPreference",
     "Opportunity",
+    "OpportunityAudit",
     "OpportunityRawItem",
     "OpportunityReport",
     "OpportunitySkill",

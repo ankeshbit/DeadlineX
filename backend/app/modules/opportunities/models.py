@@ -76,6 +76,11 @@ class Opportunity(UUIDPrimaryKeyMixin, TimestampMixin, Base):
             "verification_status <> 'verified' OR published_at IS NOT NULL",
             name="verified_requires_published_at",
         ),
+        CheckConstraint(
+            "geographic_scope IS NULL OR geographic_scope IN ('india', 'global', 'international')",
+            name="geographic_scope_valid",
+        ),
+        Index("ix_opportunities_geographic_scope", "geographic_scope"),
         Index("ix_opportunities_search_vector", "search_vector", postgresql_using="gin"),
         Index(
             "ix_opportunities_title_trgm",
@@ -140,6 +145,8 @@ class Opportunity(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         Boolean, nullable=False, default=False, server_default=text("false")
     )
     location: Mapped[str | None] = mapped_column(Text, nullable=True)
+    country: Mapped[str | None] = mapped_column(Text, nullable=True)
+    geographic_scope: Mapped[str | None] = mapped_column(Text, nullable=True)
     work_mode: Mapped[str | None] = mapped_column(Text, nullable=True)
     compensation_text: Mapped[str | None] = mapped_column(Text, nullable=True)
     attributes: Mapped[dict[str, Any]] = mapped_column(

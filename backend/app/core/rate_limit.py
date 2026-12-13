@@ -32,7 +32,10 @@ _CLIENT_LOCK = Lock()
 _REDIS_CLIENTS: dict[str, Redis] = {}
 
 # Fallback in-memory counter used only when Redis is unreachable.
+# Limitation: process-local state does not synchronize across multiple worker
+# processes or containers; keys are expired-pruned and capped at _MAX_LOCAL_COUNTERS.
 _LOCAL_LOCK = Lock()
+_MAX_LOCAL_COUNTERS = 10_000
 _LOCAL_COUNTERS: dict[str, tuple[int, float]] = {}
 
 
@@ -76,8 +79,20 @@ def _enforce_local_limit(
     window_seconds: int,
     message: str | None = None,
 ) -> None:
+    """Enforce a bounded process-local fixed-window limit when Redis is unavailable."""
     now = time.monotonic()
     with _LOCAL_LOCK:
+        if len(_LOCAL_COUNTERS) >= _MAX_LOCAL_COUNTERS:
+            expired_keys = [
+                k for k, (_, expires_at) in _LOCAL_COUNTERS.items() if now >= expires_at
+            ]
+            for k in expired_keys:
+                del _LOCAL_COUNTERS[k]
+            # Evict earliest-expiring keys if active entries still reach the cap.
+            while len(_LOCAL_COUNTERS) >= _MAX_LOCAL_COUNTERS:
+                oldest_key = min(_LOCAL_COUNTERS, key=lambda k: _LOCAL_COUNTERS[k][1])
+                del _LOCAL_COUNTERS[oldest_key]
+
         count, reset_at = _LOCAL_COUNTERS.get(key, (0, now + window_seconds))
         if now >= reset_at:
             count = 0

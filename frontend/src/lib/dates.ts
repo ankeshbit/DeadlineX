@@ -2,9 +2,10 @@ export function formatDeadlineDisplay(
   deadlineAt: string | null,
   deadlineHasTime: boolean,
   userTimezone = "Asia/Kolkata",
+  isRolling = false,
 ): string {
   if (!deadlineAt) {
-    return "Rolling / No deadline";
+    return isRolling ? "Rolling" : "Not announced";
   }
   const parsed = new Date(deadlineAt);
   if (Number.isNaN(parsed.getTime())) {
@@ -74,12 +75,13 @@ export function formatDeadlineCountdown(
   daysRemaining: number | null,
   secondsRemaining: number | null,
   isExpired: boolean,
+  isRolling = false,
 ): string {
   if (isExpired) {
     return "Expired";
   }
   if (daysRemaining === null) {
-    return "Rolling";
+    return isRolling ? "Rolling" : "Not announced";
   }
   if (daysRemaining > 0) {
     return `${daysRemaining}d left`;

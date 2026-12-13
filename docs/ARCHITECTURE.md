@@ -163,3 +163,12 @@ Every domain module follows:
   - Reproducible 25-VU k6 benchmark (`scripts/load/seed_load_data.py` + `scripts/load/beta_load_test.js`) documented in `docs/operations/LOAD_TEST_REPORT.md`.
   - Production launch runbooks covering Neon PITR/branch restoration (`BACKUP_RESTORE.md`), 13 incident playbooks (`INCIDENT_RESPONSE.md`), and zero-cost health/Celery/SQL diagnostics (`MONITORING_CHECKLIST.md`), paired with CI E2E execution in `.github/workflows/ci.yml` and manual load workflow `.github/workflows/load-test.yml`.
 
+---
+
+## Real Indian Opportunity Coverage & Geography Classification (`0008_p4_06_geography_metadata`)
+
+- **Geography Normalization (`app/ingestion/normalizer.py`, `app/modules/opportunities/`):** `classify_and_normalize_geography` canonicalizes Indian city names (`Bangalore -> Bengaluru`, `Gurgaon -> Gurugram`) and assigns optional `opportunities.country` and indexed `opportunities.geographic_scope` (`india`, `global`, `international`), preserving international listings alongside India-first discovery (`geographic_scope=india_or_global|india|global|international`).
+- **Source Expansion (`app/db/real_sources.py`, `docs/INDIAN_OPPORTUNITY_SOURCE_CATALOG.md`):** Expands `CURATED_REAL_SOURCES` to 15 compliance-verified feeds spanning Indian/tech internships (`Groww`, `Rubrik`, `Paytm`, `Figma`, `Scale AI`, `Meesho`, `MongoDB`, `Unstop Software`, `Unstop Developer`), hackathons (`Devfolio`, `Unstop Hackathons`, `HackerEarth`, `GTM Hackathons`), and scholarships (`Foundation For Excellence (FFE)`, `Unstop Scholarships`), keeping all newly ingested listings in `pending_verification`.
+- **Pipeline Safety (`app/ingestion/connectors/api.py`, `pipeline.py`, `deduplicator.py`, `extractor.py`):** Adds bounded multi-page pagination (`max_pages <= 5`), snapshot-completeness guards (`partial_snapshot` and `pagination_truncated` block `_reconcile_removed_source_opportunities`), IST/PST timestamp parsing, `event_schedule` separation from `deadline_at`, location/category-compatible fuzzy deduplication, and SQL-aggregated geography/deadline filtering on `/v1/admin/ingestion/submissions` and `/v1/admin/analytics/overview`.
+
+

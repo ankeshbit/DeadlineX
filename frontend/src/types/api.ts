@@ -182,6 +182,8 @@ export interface SettingsPatch {
 }
 
 export type WorkMode = "remote" | "onsite" | "hybrid";
+export type GeographicScope = "india" | "global" | "international";
+export type GeographicScopeFilter = "india" | "global" | "international" | "india_or_global";
 export type EligibilityStatus = "eligible" | "possibly_eligible" | "not_eligible" | "unknown";
 export type ReasonResult = "pass" | "fail" | "unknown";
 export type VerificationStatus =
@@ -263,6 +265,8 @@ export interface MatchOpportunitySnippetOut {
   is_expired: boolean;
   is_rolling: boolean;
   location: string | null;
+  country?: string | null;
+  geographic_scope?: GeographicScope | null;
   work_mode: WorkMode | null;
   verification_status: VerificationStatus;
   published_at: string | null;
@@ -330,6 +334,8 @@ export interface OpportunityCardOut {
   is_expired: boolean;
   is_rolling: boolean;
   location: string | null;
+  country?: string | null;
+  geographic_scope?: GeographicScope | null;
   work_mode: WorkMode | null;
   eligibility_summary: string | null;
   verification_status: VerificationStatus;
@@ -357,6 +363,8 @@ export interface OpportunityDetailOut extends OpportunityCardOut {
   attributes: Record<string, unknown>;
   application_url: string;
   source_url: string;
+  source_name?: string | null;
+  last_checked_at?: string | null;
   link_status: LinkStatus;
   version: number;
   created_at: string;
@@ -378,6 +386,8 @@ export interface AdminOpportunityOut {
   deadline_has_time: boolean;
   is_rolling: boolean;
   location: string | null;
+  country?: string | null;
+  geographic_scope?: GeographicScope | null;
   work_mode: WorkMode | null;
   compensation_text: string | null;
   attributes: Record<string, unknown>;
@@ -423,6 +433,8 @@ export interface OpportunityCreateIn {
   deadline_has_time?: boolean;
   is_rolling?: boolean;
   location?: string | null;
+  country?: string | null;
+  geographic_scope?: GeographicScope | null;
   work_mode?: WorkMode | null;
   compensation_text?: string | null;
   application_url: string;
@@ -444,6 +456,8 @@ export interface OpportunityUpdateIn {
   deadline_has_time?: boolean;
   is_rolling?: boolean;
   location?: string | null;
+  country?: string | null;
+  geographic_scope?: GeographicScope | null;
   work_mode?: WorkMode | null;
   compensation_text?: string | null;
   application_url?: string;
@@ -457,6 +471,7 @@ export interface OpportunityListParams {
   deadline_within_days?: number;
   no_deadline?: boolean;
   location?: string;
+  geographic_scope?: GeographicScopeFilter[];
   work_mode?: WorkMode[];
   skill?: string[];
   eligibility?: EligibilityStatus[];
@@ -545,6 +560,8 @@ export interface ApplicationOpportunitySnippetOut {
   is_expired: boolean;
   is_rolling: boolean;
   location: string | null;
+  country?: string | null;
+  geographic_scope?: GeographicScope | null;
   work_mode: WorkMode | null;
   verification_status: VerificationStatus;
   application_url: string;
@@ -769,16 +786,30 @@ export interface SubmissionDetailOut extends SubmissionOut {
   extraction_job: ExtractionJobSummaryOut | null;
 }
 
+export interface SubmissionSummaryOut {
+  missing_deadline_count: number;
+  missing_eligibility_count: number;
+  duplicate_candidate_count: number;
+  by_geographic_scope: Record<string, number>;
+  by_category: Record<string, number>;
+}
+
 export interface SubmissionListOut {
   items: SubmissionOut[];
   total: number;
   limit: number;
   offset: number;
+  summary?: SubmissionSummaryOut;
 }
 
 export interface SubmissionsListParams {
   status?: SubmissionStatus | "";
   source_id?: string;
+  geographic_scope?: GeographicScopeFilter | "";
+  category?: string;
+  missing_deadline?: boolean;
+  missing_eligibility?: boolean;
+  duplicate_candidates?: boolean;
   limit?: number;
   offset?: number;
 }
@@ -909,6 +940,8 @@ export interface DeadlineItemOut {
   days_remaining: number | null;
   seconds_remaining: number | null;
   location: string | null;
+  country?: string | null;
+  geographic_scope?: GeographicScope | null;
   work_mode: WorkMode | null;
   verification_status: VerificationStatus;
   is_saved: boolean;
@@ -1177,6 +1210,13 @@ export interface AnalyticsSourceHealthOut {
   last_attempted_at: string | null;
   last_success_at: string | null;
   last_failure_at: string | null;
+  last_run_status?: string | null;
+  last_error_message?: string | null;
+  last_run_items_found?: number;
+  last_run_items_new?: number;
+  last_run_items_changed?: number;
+  last_run_duplicates_detected?: number;
+  last_run_items_rejected?: number;
 }
 
 export interface AdminAnalyticsOverviewOut {
@@ -1196,8 +1236,10 @@ export interface AdminAnalyticsOverviewOut {
     archived_opportunities: number;
     active_opportunities: number;
     expired_opportunities: number;
+    missing_deadlines_count?: number;
     by_verification_status: AnalyticsBucketCountOut[];
     by_category: AnalyticsCategoryCountOut[];
+    by_geographic_scope?: AnalyticsBucketCountOut[];
   };
   engagement: {
     total_saved_opportunities: number;
@@ -1212,6 +1254,12 @@ export interface AdminAnalyticsOverviewOut {
     total_sources: number;
     enabled_sources: number;
     failing_sources: number;
+    pending_submissions_count?: number;
+    items_found_in_window?: number;
+    items_new_in_window?: number;
+    items_changed_in_window?: number;
+    duplicates_detected_in_window?: number;
+    items_rejected_in_window?: number;
     runs_in_window_by_status: AnalyticsBucketCountOut[];
     sources: AnalyticsSourceHealthOut[];
   };
@@ -1227,5 +1275,173 @@ export interface AdminAnalyticsOverviewOut {
 export interface AdminAnalyticsParams {
   date_from?: string;
   date_to?: string;
+}
+
+export type AuditStatus =
+  | "ready_for_approval"
+  | "needs_review"
+  | "needs_corrections"
+  | "hold"
+  | "duplicate_candidate"
+  | "expired_or_closed"
+  | "reject_recommended";
+
+export type SourceTrust = "high" | "medium" | "low" | "unknown";
+export type AuditLinkStatus =
+  | "verified_official"
+  | "verified_platform"
+  | "redirected_valid"
+  | "requires_manual_review"
+  | "broken"
+  | "unknown";
+export type DeadlineQuality =
+  | "verified_exact"
+  | "verified_date_only"
+  | "rolling"
+  | "not_announced"
+  | "ambiguous"
+  | "incorrect"
+  | "not_available";
+export type EligibilityQuality =
+  | "verified"
+  | "partially_verified"
+  | "uncertain"
+  | "incorrect"
+  | "not_available";
+export type RiskLevel = "low" | "medium" | "high" | "critical" | "unknown";
+export type RecommendedAction =
+  | "approve"
+  | "edit_and_approve"
+  | "keep_pending"
+  | "reject"
+  | "mark_expired"
+  | "mark_duplicate";
+
+export interface AuditCorrectionProposalOut {
+  field: string;
+  existing_value: unknown;
+  proposed_value: unknown;
+  reason: string;
+  evidence_url: string | null;
+  evidence_timestamp: string | null;
+  confidence: string;
+  manual_approval_required: boolean;
+}
+
+export interface AuditOpportunityRowOut {
+  id: string;
+  opportunity_id: string;
+  audit_version: string;
+  audit_status: AuditStatus;
+  source_trust: SourceTrust;
+  source_classification: string;
+  source_trust_reason: string;
+  opportunity_status: string;
+  link_status: AuditLinkStatus;
+  link_http_status: number | null;
+  link_redirect_url: string | null;
+  link_checked_at: string | null;
+  link_evidence: string | null;
+  category_assessment: string;
+  audience_relevance: string;
+  geographic_accuracy: string;
+  eligibility_quality: EligibilityQuality;
+  deadline_quality: DeadlineQuality;
+  duplicate_status: string;
+  duplicate_group_key: string | null;
+  duplicate_recommendation: string | null;
+  risk_level: RiskLevel;
+  risk_indicators: string[];
+  quality_score: number;
+  score_band: string;
+  score_breakdown: Record<string, number>;
+  recommended_action: RecommendedAction;
+  evidence: Record<string, unknown>;
+  warnings: string[];
+  correction_proposals: AuditCorrectionProposalOut[];
+  audited_at: string;
+  source_name: string | null;
+  source_last_success_at?: string | null;
+  source_last_run_status?: string | null;
+  submission_id: string | null;
+  duplicate_candidate_id: string | null;
+  publication_blockers?: string[];
+  publication_warnings?: string[];
+  original_extracted?: Record<string, unknown> | null;
+  verifications?: OpportunityVerificationOut[];
+  opportunity: AdminOpportunityOut;
+}
+
+export interface AuditSummaryOut {
+  total_audited: number;
+  by_audit_status: Record<string, number>;
+  by_recommended_action: Record<string, number>;
+  by_verification_status?: Record<string, number>;
+  published_count?: number;
+  pending_verification_count?: number;
+  by_risk_level: Record<string, number>;
+  by_source_trust: Record<string, number>;
+  by_link_status: Record<string, number>;
+  by_deadline_quality: Record<string, number>;
+  by_eligibility_quality: Record<string, number>;
+  by_geographic_scope: Record<string, number>;
+  with_correction_proposals: number;
+  average_quality_score: number;
+}
+
+export interface AuditOpportunityListOut {
+  items: AuditOpportunityRowOut[];
+  total: number;
+  limit: number;
+  offset: number;
+  summary: AuditSummaryOut;
+}
+
+export interface AuditOpportunityListParams {
+  category?: string;
+  organization?: string;
+  source_id?: string;
+  geographic_scope?: string;
+  audit_status?: AuditStatus | "";
+  source_trust?: SourceTrust | "";
+  deadline_quality?: DeadlineQuality | "";
+  link_status?: AuditLinkStatus | "";
+  duplicate_candidates?: boolean;
+  missing_deadline?: boolean;
+  missing_eligibility?: boolean;
+  expired_only?: boolean;
+  risk_level?: RiskLevel | "";
+  recommended_action?: RecommendedAction | "";
+  verification_status?: VerificationStatus | "";
+  min_score?: number;
+  max_score?: number;
+  has_corrections?: boolean;
+  q?: string;
+  sort?: "score_desc" | "score_asc" | "deadline" | "updated_desc" | "newest";
+  limit?: number;
+  offset?: number;
+}
+
+export interface AuditRunResultOut {
+  total_audited: number;
+  urls_checked: number;
+  by_audit_status: Record<string, number>;
+  by_recommended_action: Record<string, number>;
+  audited_at: string;
+}
+
+export interface CorrectionDecisionIn {
+  field: string;
+  decision: "accept" | "edit" | "reject";
+  edited_value?: unknown;
+  reason?: string | null;
+}
+
+export interface ApplyCorrectionsIn {
+  version: number;
+  fields?: string[];
+  decisions?: CorrectionDecisionIn[];
+  approve_after?: boolean;
+  note?: string | null;
 }
 

@@ -17,13 +17,21 @@ function getTargetLocation(location: Location): string {
 }
 
 export function resolvePostAuthDestination(
-  account: { onboarding_completed: boolean } | null,
+  account: { onboarding_completed: boolean; role?: string } | null,
   fromPath?: string,
 ): string {
   if (!account || !account.onboarding_completed) {
     return "/onboarding";
   }
-  if (fromPath && fromPath.startsWith("/") && !fromPath.startsWith("/login") && !fromPath.startsWith("/signup")) {
+  if (
+    fromPath &&
+    fromPath.startsWith("/") &&
+    !fromPath.startsWith("/login") &&
+    !fromPath.startsWith("/signup")
+  ) {
+    if (fromPath.startsWith("/admin") && account.role !== "admin") {
+      return "/app";
+    }
     return fromPath;
   }
   return "/app";
@@ -44,14 +52,20 @@ export function PublicOnlyRoute({ children }: { children?: ReactNode }) {
 }
 
 export function RequireAuth({ children }: { children?: ReactNode }) {
-  const { status } = useAuth();
+  const { status, suppressRedirectState } = useAuth();
   const location = useLocation();
 
   if (status === "loading") {
     return <PageLoader message="Verifying your session..." />;
   }
   if (status === "unauthenticated") {
-    return <Navigate to="/login" replace state={{ from: getTargetLocation(location) }} />;
+    return (
+      <Navigate
+        to="/login"
+        replace
+        state={suppressRedirectState ? null : { from: getTargetLocation(location) }}
+      />
+    );
   }
   return children ? <>{children}</> : <Outlet />;
 }

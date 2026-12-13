@@ -351,7 +351,12 @@ export function TrackerPage() {
                       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
                         <span className="inline-flex items-center gap-1">
                           <CalendarClock className="h-3.5 w-3.5" />
-                          {formatDeadlineDisplay(opp.deadline_at, opp.deadline_has_time, userTimezone)}
+                          {formatDeadlineDisplay(
+                            opp.deadline_at,
+                            opp.deadline_has_time,
+                            userTimezone,
+                            opp.is_rolling,
+                          )}
                           {opp.days_remaining !== null && !opp.is_expired && (
                             <span className="ml-1 font-medium text-foreground">
                               ({opp.days_remaining}d left)

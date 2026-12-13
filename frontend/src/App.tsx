@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { AdminAnalyticsPage } from "@/pages/AdminAnalyticsPage";
 import { AdminAuditLogsPage } from "@/pages/AdminAuditLogsPage";
+import { AdminAuditPage } from "@/pages/AdminAuditPage";
 import { AdminIngestionPage } from "@/pages/AdminIngestionPage";
 import { AdminOpportunitiesPage } from "@/pages/AdminOpportunitiesPage";
 import { AdminReportsPage } from "@/pages/AdminReportsPage";
@@ -93,6 +94,7 @@ export function AppRoutes() {
         <Route path="/admin/reports" element={<AdminReportsPage />} />
         <Route path="/admin/sources" element={<AdminSourcesPage />} />
         <Route path="/admin/ingestion" element={<AdminIngestionPage />} />
+        <Route path="/admin/audit" element={<AdminAuditPage />} />
         <Route path="/admin/analytics" element={<AdminAnalyticsPage />} />
         <Route path="/admin/audit-logs" element={<AdminAuditLogsPage />} />
       </Route>

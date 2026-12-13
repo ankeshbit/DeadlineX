@@ -182,6 +182,12 @@ describe("P4-02 Admin Audit Logs & Analytics UI", () => {
         total_sources: 4,
         enabled_sources: 3,
         failing_sources: 1,
+        pending_submissions_count: 7,
+        items_found_in_window: 27,
+        items_new_in_window: 14,
+        items_changed_in_window: 3,
+        duplicates_detected_in_window: 8,
+        items_rejected_in_window: 2,
         runs_in_window_by_status: [
           { key: "completed", count: 12 },
           { key: "failed", count: 2 },
@@ -196,6 +202,13 @@ describe("P4-02 Admin Audit Logs & Analytics UI", () => {
             last_attempted_at: "2026-12-06T11:30:00Z",
             last_success_at: "2026-12-05T11:30:00Z",
             last_failure_at: "2026-12-06T11:30:00Z",
+            last_run_status: "failed",
+            last_error_message: "Upstream returned transient HTTP 503",
+            last_run_items_found: 0,
+            last_run_items_new: 0,
+            last_run_items_changed: 0,
+            last_run_duplicates_detected: 0,
+            last_run_items_rejected: 0,
           },
         ],
       },
@@ -237,6 +250,8 @@ describe("P4-02 Admin Audit Logs & Analytics UI", () => {
     expect(screen.getByText("35 verified · 28 onboarded")).toBeInTheDocument();
     expect(screen.getByText("Internships")).toBeInTheDocument();
     expect(screen.getByText("Unstop Hackathon Feed")).toBeInTheDocument();
+    expect(screen.getByText(/7 pending verification/i)).toBeInTheDocument();
+    expect(screen.getByText(/Latest error: Upstream returned transient HTTP 503/i)).toBeInTheDocument();
     expect(screen.getByText("2026-12-06")).toBeInTheDocument();
 
     // Filter window with zero stored registrations triggers explicit empty state

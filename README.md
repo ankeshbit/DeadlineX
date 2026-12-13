@@ -2,7 +2,7 @@
 
 Opportunity discovery, transparent eligibility matching, application tracking, and reliable deadline reminders for Indian college students.
 
-> **Current status:** Phase 3 Complete + `P4-01` (Reporting & Moderation), `P4-02` (Admin Audit Logs & Analytics), and `P4-03` (User Data Export & Privacy Controls) implemented on `main`.
+> **Current status:** Phase 3–6 Complete (`P4-01` Reporting & Moderation, `P4-02` Admin Audit Logs & Analytics, `P4-03` User Data Export & Privacy Controls, `P4-04` Legal & Age Confirmation, Phase 5/6 Quality Audit & Controlled Publication) — Local Beta Readiness (`Phase 7`) validated on `main`.
 
 ---
 
@@ -31,7 +31,7 @@ DeadlineX/
 
 ## Quick Start (Windows 11 PowerShell)
 
-Start the entire local environment (Docker Compose stack, PostgreSQL migrations, idempotent fictional demo seed via `python -m app.cli demo-seed`, and Vite dev server) with **one command**:
+Start the entire local environment (Docker Compose stack, PostgreSQL migrations, catalog & source bootstrap via `python -m app.cli bootstrap-sources`, and Vite dev server; pass `-WithDemoSeed` if you also want optional fictional `[DEMO]` listings) with **one command**:
 
 ```powershell
 .\scripts\dev-start.ps1
@@ -357,6 +357,9 @@ See [docs/PRODUCTION_READINESS_AUDIT.md](docs/PRODUCTION_READINESS_AUDIT.md) and
 - [docs/DECISIONS.md](docs/DECISIONS.md) — Key technical & product decisions
 - [docs/IMPLEMENTATION_PLAN.md](docs/IMPLEMENTATION_PLAN.md) — Phased implementation plan
 - [docs/PRODUCTION_READINESS_AUDIT.md](docs/PRODUCTION_READINESS_AUDIT.md) — Security & readiness audit (`P3-02`)
+- [docs/INDIAN_OPPORTUNITY_COVERAGE_AUDIT.md](docs/INDIAN_OPPORTUNITY_COVERAGE_AUDIT.md) — Baseline 27-opportunity & source coverage audit
+- [docs/INDIAN_OPPORTUNITY_SOURCE_CATALOG.md](docs/INDIAN_OPPORTUNITY_SOURCE_CATALOG.md) — Verified Indian source research & compliance catalog
+- [docs/INDIAN_OPPORTUNITY_INGESTION_REPORT.md](docs/INDIAN_OPPORTUNITY_INGESTION_REPORT.md) — Final Indian coverage implementation & validation report
 - [docs/LAUNCH_CHECKLIST.md](docs/LAUNCH_CHECKLIST.md) — Pre-launch verification checklist (`P3-02`, updated `P4-05` / `P4-04`)
 - [docs/LEGAL_REVIEW_CHECKLIST.md](docs/LEGAL_REVIEW_CHECKLIST.md) — Legal, Privacy Policy (`/privacy`), Terms (`/terms`), & `MINIMUM_AGE` sign-off checklist (`P4-04`)
 - [docs/LOCAL_TESTING_GUIDE.md](docs/LOCAL_TESTING_GUIDE.md) — Windows 11 PowerShell local founder testing & demo-seed guide

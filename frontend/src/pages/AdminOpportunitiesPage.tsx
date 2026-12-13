@@ -194,6 +194,10 @@ export function AdminOpportunitiesPage() {
           variant: "success",
         });
       } else if (mode === "edit" && selectedId && detailQuery.data) {
+        const initialDeadlineDate = toIstDateInputValue(detailQuery.data.deadline_at);
+        const shouldSendDeadlineDate = !(
+          detailQuery.data.deadline_has_time && form.deadline_date === initialDeadlineDate
+        );
         const updated = await api.updateAdminOpportunity(selectedId, {
           version: detailQuery.data.version,
           category_id: form.category_id,
@@ -202,7 +206,7 @@ export function AdminOpportunitiesPage() {
           summary: form.summary.trim() || null,
           description: form.description.trim() || null,
           eligibility_text: form.eligibility_text.trim() || null,
-          deadline_date: form.deadline_date || null,
+          ...(shouldSendDeadlineDate ? { deadline_date: form.deadline_date || null } : {}),
           location: form.location.trim() || null,
           work_mode: form.work_mode || null,
           compensation_text: form.compensation_text.trim() || null,

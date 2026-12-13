@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+from typing import Any
 from uuid import UUID
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session, selectinload
 
+from app.modules.catalog.models import Category
 from app.modules.opportunities.models import (
     Opportunity,
     OpportunitySkill,
@@ -107,25 +109,98 @@ def list_source_runs(
     return rows, total
 
 
+def _build_submission_filter_conditions(
+    *,
+    status_filter: str | None = None,
+    source_id: UUID | None = None,
+    geographic_scope: str | None = None,
+    category_slug: str | None = None,
+    missing_deadline: bool | None = None,
+    missing_eligibility: bool | None = None,
+    duplicate_candidates: bool | None = None,
+) -> list[Any]:
+    conditions: list[Any] = []
+    if status_filter is not None:
+        conditions.append(OpportunitySubmission.status == status_filter)
+    if source_id is not None:
+        conditions.append(OpportunitySubmission.source_id == source_id)
+    if geographic_scope is not None:
+        if geographic_scope == "india_or_global":
+            conditions.append(Opportunity.geographic_scope.in_(("india", "global")))
+        else:
+            conditions.append(Opportunity.geographic_scope == geographic_scope)
+    if category_slug is not None:
+        conditions.append(Category.slug == category_slug)
+    if missing_deadline is True:
+        conditions.append(
+            or_(
+                OpportunitySubmission.opportunity_id.is_(None),
+                Opportunity.deadline_at.is_(None),
+            )
+        )
+    elif missing_deadline is False:
+        conditions.append(Opportunity.deadline_at.is_not(None))
+    if missing_eligibility is True:
+        conditions.append(
+            or_(
+                OpportunitySubmission.opportunity_id.is_(None),
+                and_(
+                    Opportunity.eligibility_text.is_(None),
+                    Opportunity.eligibility == {},
+                ),
+            )
+        )
+    elif missing_eligibility is False:
+        conditions.append(
+            or_(
+                Opportunity.eligibility_text.is_not(None),
+                Opportunity.eligibility != {},
+            )
+        )
+    if duplicate_candidates is True:
+        conditions.append(OpportunitySubmission.duplicate_candidate_id.is_not(None))
+    elif duplicate_candidates is False:
+        conditions.append(OpportunitySubmission.duplicate_candidate_id.is_(None))
+    return conditions
+
+
 def list_submissions(
     db: Session,
     *,
     status_filter: str | None = None,
     source_id: UUID | None = None,
+    geographic_scope: str | None = None,
+    category_slug: str | None = None,
+    missing_deadline: bool | None = None,
+    missing_eligibility: bool | None = None,
+    duplicate_candidates: bool | None = None,
     limit: int = 20,
     offset: int = 0,
-) -> tuple[list[OpportunitySubmission], int]:
-    """Return paginated ingestion submissions ordered newest first."""
-    stmt = select(OpportunitySubmission)
-    count_stmt = select(func.count(OpportunitySubmission.id))
-
-    if status_filter is not None:
-        stmt = stmt.where(OpportunitySubmission.status == status_filter)
-        count_stmt = count_stmt.where(OpportunitySubmission.status == status_filter)
-
-    if source_id is not None:
-        stmt = stmt.where(OpportunitySubmission.source_id == source_id)
-        count_stmt = count_stmt.where(OpportunitySubmission.source_id == source_id)
+) -> tuple[list[OpportunitySubmission], int, dict[str, Any]]:
+    """Return paginated ingestion submissions ordered newest first plus SQL summary counts."""
+    conditions = _build_submission_filter_conditions(
+        status_filter=status_filter,
+        source_id=source_id,
+        geographic_scope=geographic_scope,
+        category_slug=category_slug,
+        missing_deadline=missing_deadline,
+        missing_eligibility=missing_eligibility,
+        duplicate_candidates=duplicate_candidates,
+    )
+    stmt = (
+        select(OpportunitySubmission)
+        .outerjoin(Opportunity, Opportunity.id == OpportunitySubmission.opportunity_id)
+        .outerjoin(Category, Category.id == Opportunity.category_id)
+    )
+    count_stmt = (
+        select(func.count(OpportunitySubmission.id))
+        .select_from(OpportunitySubmission)
+        .outerjoin(Opportunity, Opportunity.id == OpportunitySubmission.opportunity_id)
+        .outerjoin(Category, Category.id == Opportunity.category_id)
+    )
+    if conditions:
+        stmt = stmt.where(*conditions)
+        count_stmt = count_stmt.where(*conditions)
 
     total = int(db.scalar(count_stmt) or 0)
     rows = list(
@@ -133,7 +208,93 @@ def list_submissions(
             stmt.order_by(OpportunitySubmission.created_at.desc()).limit(limit).offset(offset)
         ).all()
     )
-    return rows, total
+
+    missing_dl_count = int(
+        db.scalar(
+            select(func.count(OpportunitySubmission.id))
+            .select_from(OpportunitySubmission)
+            .outerjoin(Opportunity, Opportunity.id == OpportunitySubmission.opportunity_id)
+            .outerjoin(Category, Category.id == Opportunity.category_id)
+            .where(
+                *conditions,
+                or_(
+                    OpportunitySubmission.opportunity_id.is_(None),
+                    Opportunity.deadline_at.is_(None),
+                ),
+            )
+        )
+        or 0
+    )
+    missing_elig_count = int(
+        db.scalar(
+            select(func.count(OpportunitySubmission.id))
+            .select_from(OpportunitySubmission)
+            .outerjoin(Opportunity, Opportunity.id == OpportunitySubmission.opportunity_id)
+            .outerjoin(Category, Category.id == Opportunity.category_id)
+            .where(
+                *conditions,
+                or_(
+                    OpportunitySubmission.opportunity_id.is_(None),
+                    and_(
+                        Opportunity.eligibility_text.is_(None),
+                        Opportunity.eligibility == {},
+                    ),
+                ),
+            )
+        )
+        or 0
+    )
+    dup_count = int(
+        db.scalar(
+            select(func.count(OpportunitySubmission.id))
+            .select_from(OpportunitySubmission)
+            .outerjoin(Opportunity, Opportunity.id == OpportunitySubmission.opportunity_id)
+            .outerjoin(Category, Category.id == Opportunity.category_id)
+            .where(*conditions, OpportunitySubmission.duplicate_candidate_id.is_not(None))
+        )
+        or 0
+    )
+    geo_rows = db.execute(
+        select(
+            Opportunity.geographic_scope,
+            func.count(OpportunitySubmission.id),
+        )
+        .select_from(OpportunitySubmission)
+        .outerjoin(Opportunity, Opportunity.id == OpportunitySubmission.opportunity_id)
+        .outerjoin(Category, Category.id == Opportunity.category_id)
+        .where(*conditions)
+        .group_by(Opportunity.geographic_scope)
+    ).all()
+    cat_rows = db.execute(
+        select(
+            Category.slug,
+            func.count(OpportunitySubmission.id),
+        )
+        .select_from(OpportunitySubmission)
+        .outerjoin(Opportunity, Opportunity.id == OpportunitySubmission.opportunity_id)
+        .outerjoin(Category, Category.id == Opportunity.category_id)
+        .where(*conditions)
+        .group_by(Category.slug)
+    ).all()
+
+    by_geo_scope: dict[str, int] = {}
+    for scope_val, cnt in geo_rows:
+        bucket = str(scope_val) if scope_val else "unknown"
+        by_geo_scope[bucket] = by_geo_scope.get(bucket, 0) + int(cnt or 0)
+
+    by_cat: dict[str, int] = {}
+    for cat_val, cnt in cat_rows:
+        bucket = str(cat_val) if cat_val else "uncategorized"
+        by_cat[bucket] = by_cat.get(bucket, 0) + int(cnt or 0)
+
+    summary_data: dict[str, Any] = {
+        "missing_deadline_count": missing_dl_count,
+        "missing_eligibility_count": missing_elig_count,
+        "duplicate_candidate_count": dup_count,
+        "by_geographic_scope": by_geo_scope,
+        "by_category": by_cat,
+    }
+    return rows, total, summary_data
 
 
 def get_submission_by_id(

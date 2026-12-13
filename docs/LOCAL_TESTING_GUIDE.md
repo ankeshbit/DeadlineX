@@ -26,11 +26,11 @@ This guide explains how to run, populate, test, stop, and reset the complete **D
 
 Run all commands from the repository root in PowerShell (`c:\Users\ankes\OneDrive\Desktop\DeadlineX`):
 
-- **Start full local environment (Docker stack + migrations + demo seed + Vite dev server):**
+- **Start full local environment (Docker stack + migrations + catalog/source bootstrap + Vite dev server):**
   ```powershell
   .\scripts\dev-start.ps1
   ```
-  - Optional switches: `-SkipSeed` (skip demo seed), `-NoFrontend` (start Docker stack only and return to shell), `-Build` (force image rebuild).
+  - Optional switches: `-SkipSeed` (skip `bootstrap-sources`), `-WithDemoSeed` (also insert idempotent `[DEMO]` records for offline exploration), `-NoFrontend` (start Docker stack only and return to shell), `-Build` (force image rebuild).
 - **Check health of all local services, HTTP probes, and Celery workers:**
   ```powershell
   .\scripts\dev-status.ps1
@@ -87,7 +87,7 @@ DeadlineX has no HTTP endpoint to elevate roles (`DEC-009`). To test Admin workf
 
 ## 6. Seeded Demo Data Summary (`demo-seed`)
 
-Running `.\scripts\dev-start.ps1` (or `docker compose exec -T backend python -m app.cli demo-seed`) safely inserts idempotent **fictional** demo records labeled `[DEMO]` with `demo.deadlinex.invalid` URLs:
+Running `.\scripts\dev-start.ps1 -WithDemoSeed` (or `docker compose exec -T backend python -m app.cli demo-seed`) safely inserts idempotent **fictional** demo records labeled `[DEMO]` with `demo.deadlinex.invalid` URLs (kept off by default so real pending records stay isolated):
 
 - **10 Verified Active Opportunities:**
   - Software Engineering internships (remote Python/FastAPI + Bengaluru on-site React/TypeScript)
@@ -113,15 +113,20 @@ Running `.\scripts\dev-start.ps1` (or `docker compose exec -T backend python -m 
 
 ## 8. Running Local Automated Tests
 
-- **Backend tests (stop Docker `worker` and `beat` first so Beat does not consume test fixtures):**
+- **Backend tests (always run against an isolated test DB such as `deadlinex_pytest`, never `deadlinex`, so local real opportunities stay untouched):**
   ```powershell
-  docker compose stop worker beat
+  docker compose exec -T postgres psql -U deadlinex -d postgres -c "DROP DATABASE IF EXISTS deadlinex_pytest WITH (FORCE);"
+  docker compose exec -T postgres psql -U deadlinex -d postgres -c "CREATE DATABASE deadlinex_pytest;"
   cd backend
-  $env:DATABASE_URL="postgresql+psycopg://deadlinex:deadlinex_dev_password@localhost:5432/deadlinex"
-  $env:DATABASE_DIRECT_URL="postgresql+psycopg://deadlinex:deadlinex_dev_password@localhost:5432/deadlinex"
+  $env:APP_ENV="test"
+  $env:DATABASE_URL="postgresql+psycopg://deadlinex:deadlinex_dev_password@localhost:5432/deadlinex_pytest"
+  $env:DATABASE_DIRECT_URL="postgresql+psycopg://deadlinex:deadlinex_dev_password@localhost:5432/deadlinex_pytest"
+  $env:DATABASE_URL_UNPOOLED="postgresql+psycopg://deadlinex:deadlinex_dev_password@localhost:5432/deadlinex_pytest"
+  $env:REDIS_URL="redis://localhost:6379/1"
   .\.venv\Scripts\python.exe -m ruff format --check .
   .\.venv\Scripts\python.exe -m ruff check --no-cache .
   .\.venv\Scripts\python.exe -m mypy app
+  .\.venv\Scripts\python.exe -m alembic upgrade head
   .\.venv\Scripts\python.exe -m alembic check
   .\.venv\Scripts\python.exe -m pytest -v
   ```

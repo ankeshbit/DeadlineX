@@ -81,7 +81,7 @@ class Settings(BaseSettings):
     ingestion_allowed_domains: str = ""
     ingestion_connect_timeout_seconds: float = Field(default=5.0, ge=0.5, le=60.0)
     ingestion_read_timeout_seconds: float = Field(default=10.0, ge=0.5, le=120.0)
-    ingestion_max_response_bytes: int = Field(default=2_000_000, ge=10_000, le=10_000_000)
+    ingestion_max_response_bytes: int = Field(default=4_000_000, ge=10_000, le=10_000_000)
     ingestion_max_redirects: int = Field(default=3, ge=0, le=5)
     ingestion_user_agent: str = "DeadlineXBot/0.1 (+https://deadlinex.local)"
 

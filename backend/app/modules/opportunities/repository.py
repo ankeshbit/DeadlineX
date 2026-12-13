@@ -35,6 +35,7 @@ class OpportunityFeedQuery:
     deadline_to: datetime | None
     no_deadline: bool
     location: str | None
+    geographic_scopes: list[str]
     work_modes: list[str]
     skill_filters: list[str]
     eligibility_statuses: list[str]
@@ -140,6 +141,9 @@ def _apply_feed_filters(
                 Opportunity.location.ilike(loc_pattern, escape="\\"),
             )
         )
+
+    if query.geographic_scopes:
+        conditions.append(Opportunity.geographic_scope.in_(query.geographic_scopes))
 
     if query.work_modes:
         conditions.append(Opportunity.work_mode.in_(query.work_modes))
@@ -330,6 +334,7 @@ def get_public_opportunity_by_id(db: Session, *, opportunity_id: UUID) -> Opport
         select(Opportunity)
         .options(
             selectinload(Opportunity.category),
+            selectinload(Opportunity.primary_source),
             selectinload(Opportunity.opportunity_skills).selectinload(OpportunitySkill.skill),
         )
         .where(
@@ -389,6 +394,7 @@ def list_admin_opportunities(
         select(Opportunity)
         .options(
             selectinload(Opportunity.category),
+            selectinload(Opportunity.primary_source),
             selectinload(Opportunity.opportunity_skills).selectinload(OpportunitySkill.skill),
         )
         .where(*conditions)

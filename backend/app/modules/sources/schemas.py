@@ -20,6 +20,7 @@ from app.modules.opportunities.schemas import (
 SourceTypeLiteral = Literal["rss", "api", "html"]
 ConnectorKeyLiteral = Literal["rss_generic", "json_api_generic", "html_selector"]
 SubmissionStatusLiteral = Literal["pending", "accepted", "rejected", "duplicate"]
+SubmissionGeoScopeLiteral = Literal["india", "global", "international", "india_or_global"]
 
 _DEFAULT_CONNECTOR_BY_TYPE: dict[str, str] = {
     "rss": "rss_generic",
@@ -294,6 +295,16 @@ class SubmissionDetailOut(SubmissionOut):
     extraction_job: ExtractionJobSummaryOut | None = None
 
 
+class SubmissionSummaryOut(BaseModel):
+    """SQL-aggregated counts for the current submission filter set."""
+
+    missing_deadline_count: int = 0
+    missing_eligibility_count: int = 0
+    duplicate_candidate_count: int = 0
+    by_geographic_scope: dict[str, int] = Field(default_factory=dict)
+    by_category: dict[str, int] = Field(default_factory=dict)
+
+
 class SubmissionListOut(BaseModel):
     """Paginated response for GET /v1/admin/ingestion/submissions."""
 
@@ -301,6 +312,7 @@ class SubmissionListOut(BaseModel):
     total: int
     limit: int
     offset: int
+    summary: SubmissionSummaryOut = Field(default_factory=SubmissionSummaryOut)
 
 
 class SubmissionApproveIn(BaseModel):

@@ -11,7 +11,12 @@ import { OpportunityDetailPage } from "@/pages/OpportunityDetailPage";
 import { AuthProvider } from "@/providers/AuthProvider";
 import { ThemeProvider } from "@/providers/ThemeProvider";
 import { ToastProvider } from "@/providers/ToastProvider";
-import type { AdminOpportunityDetailOut, MeOut, OpportunityDetailOut } from "@/types/api";
+import type {
+  AdminOpportunityDetailOut,
+  MeOut,
+  OpportunityCardOut,
+  OpportunityDetailOut,
+} from "@/types/api";
 
 function jsonResp(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -248,6 +253,8 @@ describe("Opportunities student feed and Admin publishing UI", () => {
       attributes: {},
       application_url: "https://example.org/hack/apply",
       source_url: "https://example.org/hack",
+      source_name: "Official Hackathons Feed",
+      last_checked_at: "2026-12-05T11:00:00Z",
       link_status: "ok",
       version: 1,
       created_at: "2026-12-05T10:00:00Z",
@@ -357,7 +364,306 @@ describe("Opportunities student feed and Admin publishing UI", () => {
 
     fireEvent.click(screen.getByRole("link", { name: "Verified Hackathon 2027" }));
     expect(await screen.findByText("Full hackathon rules and timeline.")).toBeInTheDocument();
+    expect(screen.getByText("Official Hackathons Feed")).toBeInTheDocument();
     const applyLink = screen.getByRole("link", { name: /Apply on official site/i });
     expect(applyLink).toHaveAttribute("rel", "noopener noreferrer nofollow ugc");
+  });
+
+  it("omits unmodified deadline_date when saving unrelated admin edits on exact-time opportunities", async () => {
+    const exactOpp = makeAdminOpp({
+      deadline_at: "2026-12-20T12:30:00Z",
+      deadline_has_time: true,
+    });
+    const patchBodies: Array<Record<string, unknown>> = [];
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url.endsWith("/v1/auth/sync")) {
+        return jsonResp({
+          id: "00000000-0000-0000-0000-000000000099",
+          email: "admin@college.edu.in",
+          email_verified: true,
+          role: "admin",
+          onboarding_completed: true,
+        });
+      }
+      if (url.endsWith("/v1/me")) return jsonResp(makeMe("admin"));
+      if (url.endsWith("/v1/categories")) return jsonResp({ items: [CAT_INTERNSHIPS] });
+      if (url.includes("/v1/skills")) return jsonResp({ items: [], total: 0, limit: 12, offset: 0 });
+      if (url.includes(`/v1/admin/opportunities/${exactOpp.id}`) && method === "PATCH") {
+        patchBodies.push(JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>);
+        return jsonResp({ ...exactOpp, version: exactOpp.version + 1 });
+      }
+      if (url.includes(`/v1/admin/opportunities/${exactOpp.id}`) && method === "GET") {
+        return jsonResp(exactOpp);
+      }
+      if (url.includes("/v1/admin/opportunities") && method === "GET") {
+        return jsonResp({ items: [exactOpp], total: 1, limit: 50, offset: 0 });
+      }
+      return jsonResp({ error: { code: "not_found", message: url } }, 404);
+    });
+
+    const client = createApiClient({
+      baseUrl: "http://localhost:8000",
+      fetchFn: fetchMock,
+      getToken: async () => "tok-admin",
+    });
+
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <ThemeProvider>
+          <ToastProvider>
+            <AuthProvider authClient={makeStubAuth("admin")} client={client}>
+              <MemoryRouter initialEntries={["/admin"]}>
+                <Routes>
+                  <Route path="/admin" element={<AdminOpportunitiesPage />} />
+                </Routes>
+              </MemoryRouter>
+            </AuthProvider>
+          </ToastProvider>
+        </ThemeProvider>
+      </QueryClientProvider>,
+    );
+
+    fireEvent.click(await screen.findByRole("button", { name: /Inspect & Edit/i }));
+    const summaryInput = await screen.findByLabelText(/Short summary/i);
+    fireEvent.change(summaryInput, { target: { value: "Updated backend summary only" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+    await waitFor(() => {
+      expect(patchBodies.length).toBe(1);
+    });
+    expect(patchBodies[0]).not.toHaveProperty("deadline_date");
+    expect(patchBodies[0].summary).toBe("Updated backend summary only");
+  });
+
+  it("filters opportunities by location and skill and resets filters cleanly", async () => {
+    const requestedUrls: string[] = [];
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      requestedUrls.push(url);
+      if (url.endsWith("/v1/auth/sync")) {
+        return jsonResp({
+          id: "00000000-0000-0000-0000-000000000099",
+          email: "student@college.edu.in",
+          email_verified: true,
+          role: "student",
+          onboarding_completed: true,
+        });
+      }
+      if (url.endsWith("/v1/me")) return jsonResp(makeMe("student"));
+      if (url.endsWith("/v1/categories")) return jsonResp({ items: [CAT_INTERNSHIPS] });
+      if (url.endsWith("/v1/filters/meta")) {
+        return jsonResp({
+          categories: [{ id: CAT_INTERNSHIPS.id, slug: "internships", name: "Internships", count: 2 }],
+          work_modes: [{ work_mode: "onsite", count: 2 }],
+          top_skills: [
+            { id: "99999999-9999-9999-9999-999999999999", slug: "python", name: "Python", count: 2 },
+          ],
+        });
+      }
+      if (url.includes("/v1/opportunities")) {
+        return jsonResp({ items: [], next_cursor: null });
+      }
+      return jsonResp({ error: { code: "not_found", message: url } }, 404);
+    });
+
+    const client = createApiClient({
+      baseUrl: "http://localhost:8000",
+      fetchFn: fetchMock,
+      getToken: async () => "tok-student",
+    });
+
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <ThemeProvider>
+          <ToastProvider>
+            <AuthProvider authClient={makeStubAuth("student")} client={client}>
+              <MemoryRouter initialEntries={["/opportunities"]}>
+                <Routes>
+                  <Route path="/opportunities" element={<OpportunitiesPage />} />
+                </Routes>
+              </MemoryRouter>
+            </AuthProvider>
+          </ToastProvider>
+        </ThemeProvider>
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText("No matching opportunities")).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("Filter by location"), {
+      target: { value: "Bengaluru" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+
+    await waitFor(() => {
+      expect(requestedUrls.some((u) => u.includes("location=Bengaluru"))).toBe(true);
+    });
+
+    const skillOption = await screen.findByRole("option", { name: "Python (2)" });
+    expect(skillOption).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Filter by skill"), { target: { value: "python" } });
+
+    await waitFor(() => {
+      expect(requestedUrls.some((u) => u.includes("skill=python"))).toBe(true);
+    });
+
+    fireEvent.change(screen.getByLabelText("Filter by region"), {
+      target: { value: "india" },
+    });
+    await waitFor(() => {
+      expect(requestedUrls.some((u) => u.includes("geographic_scope=india"))).toBe(true);
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+    expect((screen.getByLabelText("Filter by location") as HTMLInputElement).value).toBe("");
+    expect((screen.getByLabelText("Filter by skill") as HTMLSelectElement).value).toBe("");
+    expect((screen.getByLabelText("Filter by region") as HTMLSelectElement).value).toBe("");
+  });
+
+  it("displays honest 'Not announced', 'Rolling', and 'Eligibility information unavailable' labels on student pages", async () => {
+    const unknownCard: OpportunityCardOut = {
+      id: "ffffffff-ffff-ffff-ffff-ffffffffffff",
+      title: "SWE Intern — Unknown Deadline",
+      organization: "Honest Org",
+      category: CAT_INTERNSHIPS,
+      summary: "Transparent metadata card.",
+      deadline_at: null,
+      deadline_has_time: false,
+      days_remaining: null,
+      is_expired: false,
+      is_rolling: false,
+      location: null,
+      country: "India",
+      geographic_scope: "india",
+      work_mode: null,
+      eligibility_summary: null,
+      verification_status: "verified",
+      last_verified_at: "2026-12-05T10:00:00Z",
+      published_at: "2026-12-05T10:00:00Z",
+      skills: [],
+      match: null,
+      is_matched: false,
+      is_saved: false,
+    };
+    const detailUnknown: OpportunityDetailOut = {
+      ...unknownCard,
+      description: "Official role without announced closing date.",
+      eligibility: {},
+      opens_at: null,
+      compensation_text: null,
+      attributes: {},
+      application_url: "https://example.org/apply-honest",
+      source_url: "https://example.org/src-honest",
+      source_name: "Official Org Careers",
+      last_checked_at: null,
+      link_status: "unchecked",
+      version: 1,
+      created_at: "2026-12-05T10:00:00Z",
+      updated_at: "2026-12-05T10:00:00Z",
+    };
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/v1/auth/sync")) {
+        return jsonResp({
+          id: "00000000-0000-0000-0000-000000000099",
+          email: "student@college.edu.in",
+          email_verified: true,
+          role: "student",
+          onboarding_completed: true,
+        });
+      }
+      if (url.endsWith("/v1/me")) return jsonResp(makeMe("student"));
+      if (url.endsWith("/v1/categories")) return jsonResp({ items: [CAT_INTERNSHIPS] });
+      if (url.endsWith("/v1/filters/meta")) {
+        return jsonResp({ categories: [], work_modes: [], top_skills: [] });
+      }
+      if (url.includes(`/v1/me/matches/${unknownCard.id}`)) {
+        return jsonResp({
+          opportunity_id: unknownCard.id,
+          eligibility_status: "unknown",
+          match_score: 25,
+          score: 25,
+          summary_reason: "Eligibility requirements are not specified in structured form.",
+          reasons: [
+            {
+              criterion: "eligibility_data",
+              result: "unknown",
+              text: "Eligibility requirements are not specified in structured form — check the official page.",
+            },
+          ],
+          missing_info: [
+            {
+              source: "opportunity",
+              field: "eligibility",
+              message: "Listing has no structured degree, branch, or year criteria.",
+            },
+          ],
+          score_breakdown: {
+            algorithm_version: "1.0.0",
+            total_score: 25,
+            disqualified_by_eligibility: false,
+            weights: {
+              skills: 40,
+              academic_relevance: 25,
+              category_preference: 15,
+              location_work_mode: 10,
+              completeness_freshness: 10,
+            },
+            components: [],
+            matched_skills: [],
+            missing_required_skills: [],
+            missing_optional_skills: [],
+          },
+          algorithm_version: "1.0.0",
+          profile_version: 1,
+          opportunity_version: 1,
+          computed_at: "2026-12-05T10:00:00Z",
+          is_stale: false,
+        });
+      }
+      if (url.includes(`/v1/opportunities/${unknownCard.id}`)) return jsonResp(detailUnknown);
+      if (url.includes("/v1/opportunities")) {
+        return jsonResp({ items: [unknownCard], next_cursor: null });
+      }
+      return jsonResp({ error: { code: "not_found", message: url } }, 404);
+    });
+
+    const client = createApiClient({
+      baseUrl: "http://localhost:8000",
+      fetchFn: fetchMock,
+      getToken: async () => "tok-student",
+    });
+
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <ThemeProvider>
+          <ToastProvider>
+            <AuthProvider authClient={makeStubAuth("student")} client={client}>
+              <MemoryRouter initialEntries={["/opportunities"]}>
+                <Routes>
+                  <Route path="/opportunities" element={<OpportunitiesPage />} />
+                  <Route path="/opportunities/:id" element={<OpportunityDetailPage />} />
+                </Routes>
+              </MemoryRouter>
+            </AuthProvider>
+          </ToastProvider>
+        </ThemeProvider>
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText("SWE Intern — Unknown Deadline")).toBeInTheDocument();
+    expect(screen.getByText(/Deadline:\s*Not announced/i)).toBeInTheDocument();
+    expect(screen.getByText("Eligibility information unavailable")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("link", { name: "SWE Intern — Unknown Deadline" }));
+    expect(await screen.findByText(/Official role without announced closing date/i)).toBeInTheDocument();
+    expect(screen.getByText("Not announced")).toBeInTheDocument();
+    expect(screen.getByText(/Link not independently verified/i)).toBeInTheDocument();
+    expect(
+      screen.getByText(/Eligibility information unavailable — confirm criteria/i),
+    ).toBeInTheDocument();
   });
 });

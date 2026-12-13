@@ -10,6 +10,7 @@
 [CmdletBinding()]
 param(
     [switch]$SkipSeed,
+    [switch]$WithDemoSeed,
     [switch]$NoFrontend,
     [switch]$Build
 )
@@ -94,7 +95,16 @@ try {
     }
 
     if (-not $SkipSeed) {
-        Write-Host "[INFO] Seeding idempotent local demo data..." -ForegroundColor Cyan
+        Write-Host "[INFO] Bootstrapping catalog and legitimate public internship sources..." -ForegroundColor Cyan
+        docker compose exec -T backend python -m app.cli bootstrap-sources
+        if ($LASTEXITCODE -ne 0) {
+            Write-Host "[ERROR] Source bootstrap failed." -ForegroundColor Red
+            exit 1
+        }
+    }
+
+    if ($WithDemoSeed) {
+        Write-Host "[INFO] Seeding idempotent local demo data (-WithDemoSeed requested)..." -ForegroundColor Cyan
         docker compose exec -T backend python -m app.cli demo-seed
         if ($LASTEXITCODE -ne 0) {
             Write-Host "[ERROR] Local demo seeding failed." -ForegroundColor Red

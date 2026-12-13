@@ -59,9 +59,9 @@ export function AppShell({ children }: { children: ReactNode }) {
   const bottomNavItems = navItems.filter((item) => item.showInBottomNav !== false).slice(0, 5);
 
   const handleLogout = async () => {
-    // Leave protected/admin routes first so RouteGuards do not capture `state.from` for the next user.
-    navigate("/login", { replace: true, state: null });
+    // Wait for AuthProvider to clear auth state first so PublicOnlyRoute does not bounce back to /app.
     await logout();
+    navigate("/login", { replace: true, state: null });
   };
 
   return (
@@ -107,7 +107,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               {resolvedTheme === "dark" ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
             </Button>
 
-            <Button variant="outline" size="sm" onClick={() => void handleLogout()}>
+            <Button variant="outline" size="sm" aria-label="Log out" onClick={() => void handleLogout()}>
               <LogOut className="h-3.5 w-3.5" />
               <span className="hidden sm:inline">Log out</span>
             </Button>

@@ -17,6 +17,7 @@ from app.modules.matching.models import UserOpportunityMatch
 from app.modules.matching.rules import MATCHING_ALGORITHM_VERSION
 from app.modules.opportunities.models import Opportunity
 from app.modules.opportunities.schemas import (
+    GeographicScopeLiteral,
     OpportunityCardOut,
     OpportunityCategoryOut,
     OpportunityMatchSummaryOut,
@@ -143,6 +144,8 @@ def build_opportunity_card_out(
         is_expired=is_expired,
         is_rolling=opp.is_rolling,
         location=opp.location,
+        country=opp.country,
+        geographic_scope=cast(GeographicScopeLiteral | None, opp.geographic_scope),
         work_mode=cast(WorkModeLiteral | None, opp.work_mode),
         eligibility_summary=opp.eligibility_text,
         verification_status=cast(VerificationStatusLiteral, opp.verification_status),

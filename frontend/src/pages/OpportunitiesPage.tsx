@@ -34,6 +34,7 @@ import { useAuth } from "@/providers/AuthProvider";
 import { useToast } from "@/providers/ToastProvider";
 import type {
   EligibilityStatus,
+  GeographicScopeFilter,
   OpportunityCardOut,
   OpportunitySort,
   WorkMode,
@@ -55,8 +56,12 @@ export function OpportunitiesPage() {
 
   const [searchInput, setSearchInput] = useState("");
   const [appliedQuery, setAppliedQuery] = useState("");
+  const [locationInput, setLocationInput] = useState("");
+  const [appliedLocation, setAppliedLocation] = useState("");
   const [selectedCategory, setSelectedCategory] = useState("");
+  const [selectedGeoScope, setSelectedGeoScope] = useState<GeographicScopeFilter | "">("");
   const [selectedWorkMode, setSelectedWorkMode] = useState<WorkMode | "">("");
+  const [selectedSkill, setSelectedSkill] = useState("");
   const [selectedEligibility, setSelectedEligibility] = useState<EligibilityStatus[]>([]);
   const [minScore, setMinScore] = useState<string>("");
   const [userPickedSort, setUserPickedSort] = useState(false);
@@ -86,14 +91,23 @@ export function OpportunitiesPage() {
     queryFn: api.getCategories,
   });
 
+  const filtersMetaQuery = useQuery({
+    queryKey: queryKeys.filtersMeta,
+    queryFn: api.getFiltersMeta,
+    retry: false,
+  });
+
   const parsedMinScore = minScore ? Number(minScore) : undefined;
   const effectiveSort: OpportunitySort =
     !isAuthenticated && sort === "relevance" ? "newest" : sort;
 
   const filterParams = {
     q: appliedQuery || undefined,
+    location: appliedLocation || undefined,
     category: selectedCategory ? [selectedCategory] : undefined,
+    geographic_scope: selectedGeoScope ? [selectedGeoScope] : undefined,
     work_mode: selectedWorkMode ? [selectedWorkMode] : undefined,
+    skill: selectedSkill ? [selectedSkill] : undefined,
     eligibility:
       isAuthenticated && selectedEligibility.length > 0 ? selectedEligibility : undefined,
     min_score: isAuthenticated && parsedMinScore !== undefined ? parsedMinScore : undefined,
@@ -251,8 +265,12 @@ export function OpportunitiesPage() {
   const clearFilters = () => {
     setSearchInput("");
     setAppliedQuery("");
+    setLocationInput("");
+    setAppliedLocation("");
     setSelectedCategory("");
+    setSelectedGeoScope("");
     setSelectedWorkMode("");
+    setSelectedSkill("");
     setSelectedEligibility([]);
     setMinScore("");
     setUserPickedSort(false);
@@ -313,29 +331,38 @@ export function OpportunitiesPage() {
 
         <Card>
           <CardContent className="space-y-4 pt-6">
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  setAppliedQuery(searchInput.trim());
-                }}
-                className="relative flex gap-2 sm:col-span-2"
-              >
-                <div className="relative flex-1">
-                  <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
-                  <Input
-                    aria-label="Search opportunities"
-                    value={searchInput}
-                    onChange={(e) => setSearchInput(e.target.value)}
-                    placeholder="Search title, org, skills..."
-                    className="pl-9"
-                  />
-                </div>
-                <Button type="submit" variant="secondary">
-                  Search
-                </Button>
-              </form>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                setAppliedQuery(searchInput.trim());
+                setAppliedLocation(locationInput.trim());
+              }}
+              className="flex flex-wrap gap-2"
+            >
+              <div className="relative min-w-[220px] flex-1">
+                <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
+                <Input
+                  aria-label="Search opportunities"
+                  value={searchInput}
+                  onChange={(e) => setSearchInput(e.target.value)}
+                  placeholder="Search title, org, skills..."
+                  className="pl-9"
+                />
+              </div>
+              <div className="min-w-[170px] flex-1 sm:max-w-[220px]">
+                <Input
+                  aria-label="Filter by location"
+                  value={locationInput}
+                  onChange={(e) => setLocationInput(e.target.value)}
+                  placeholder="Location (e.g. Bengaluru)"
+                />
+              </div>
+              <Button type="submit" variant="secondary">
+                Search
+              </Button>
+            </form>
 
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
               <Select
                 aria-label="Filter by category"
                 value={selectedCategory}
@@ -350,6 +377,18 @@ export function OpportunitiesPage() {
               </Select>
 
               <Select
+                aria-label="Filter by region"
+                value={selectedGeoScope}
+                onChange={(e) => setSelectedGeoScope(e.target.value as GeographicScopeFilter | "")}
+              >
+                <option value="">All regions</option>
+                <option value="india_or_global">India &amp; Global</option>
+                <option value="india">India only</option>
+                <option value="global">Global (Online)</option>
+                <option value="international">International</option>
+              </Select>
+
+              <Select
                 aria-label="Filter by work mode"
                 value={selectedWorkMode}
                 onChange={(e) => setSelectedWorkMode(e.target.value as WorkMode | "")}
@@ -358,6 +397,19 @@ export function OpportunitiesPage() {
                 <option value="remote">Remote</option>
                 <option value="onsite">On-site</option>
                 <option value="hybrid">Hybrid</option>
+              </Select>
+
+              <Select
+                aria-label="Filter by skill"
+                value={selectedSkill}
+                onChange={(e) => setSelectedSkill(e.target.value)}
+              >
+                <option value="">All skills</option>
+                {(filtersMetaQuery.data?.top_skills ?? []).map((sk) => (
+                  <option key={sk.id} value={sk.slug}>
+                    {sk.name} ({sk.count})
+                  </option>
+                ))}
               </Select>
 
               <Select
@@ -474,6 +526,15 @@ export function OpportunitiesPage() {
                             {opp.work_mode}
                           </Badge>
                         )}
+                        {opp.geographic_scope && (
+                          <Badge variant="neutral" className="capitalize">
+                            {opp.geographic_scope === "india"
+                              ? "India"
+                              : opp.geographic_scope === "global"
+                                ? "Global"
+                                : opp.country || "International"}
+                          </Badge>
+                        )}
                         {opp.my_application_id && opp.my_application_status && (
                           <ApplicationStatusBadge status={opp.my_application_status} />
                         )}
@@ -527,18 +588,25 @@ export function OpportunitiesPage() {
                       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
                         <span className="inline-flex items-center gap-1">
                           <CalendarClock className="h-3.5 w-3.5" />
-                          {formatDeadlineDisplay(opp.deadline_at, opp.deadline_has_time, userTimezone)}
+                          Deadline:{" "}
+                          {formatDeadlineDisplay(
+                            opp.deadline_at,
+                            opp.deadline_has_time,
+                            userTimezone,
+                            opp.is_rolling,
+                          )}
                           {opp.days_remaining !== null && !opp.is_expired && (
                             <span className="ml-1 font-medium text-foreground">
                               ({opp.days_remaining}d left)
                             </span>
                           )}
                         </span>
-                        {opp.location && (
-                          <span className="inline-flex items-center gap-1">
-                            <MapPin className="h-3.5 w-3.5" />
-                            {opp.location}
-                          </span>
+                        <span className="inline-flex items-center gap-1">
+                          <MapPin className="h-3.5 w-3.5" />
+                          {opp.location ?? "Location not specified"}
+                        </span>
+                        {!opp.eligibility_summary && (
+                          <span>Eligibility information unavailable</span>
                         )}
                       </div>
                     </div>

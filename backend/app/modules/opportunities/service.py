@@ -34,6 +34,7 @@ from app.modules.opportunities.schemas import (
     AdminOpportunityDetailOut,
     AdminOpportunityListOut,
     AdminOpportunityOut,
+    GeographicScopeLiteral,
     OpportunityApproveIn,
     OpportunityCategoryOut,
     OpportunityCreateIn,
@@ -63,11 +64,14 @@ _TRACKING_QUERY_PARAMS = frozenset(
     }
 )
 _VALID_WORK_MODES = frozenset({"remote", "onsite", "hybrid"})
+_VALID_GEOGRAPHIC_SCOPE_FILTERS = frozenset({"india", "global", "international", "india_or_global"})
 _VALID_ELIGIBILITY_STATUSES = frozenset(
     {"eligible", "possibly_eligible", "not_eligible", "unknown"}
 )
 _VALID_APPROVE_SOURCES = frozenset({"pending_verification", "reported"})
 _VALID_REJECT_SOURCES = frozenset({"pending_verification", "reported"})
+_VALID_EXPIRE_SOURCES = frozenset({"pending_verification", "verified", "reported"})
+_VALID_DUPLICATE_SOURCES = frozenset({"pending_verification", "verified", "reported"})
 
 
 def normalize_organization(organization: str) -> str:
@@ -114,6 +118,16 @@ def _to_detail_out(
         my_application_id=my_application_id,
         my_application_status=my_application_status,
     )
+    provenance = opp.attributes.get("provenance") if isinstance(opp.attributes, dict) else None
+    source_name = (
+        opp.primary_source.name
+        if opp.primary_source is not None
+        else (
+            str(provenance["source_name"])
+            if isinstance(provenance, dict) and provenance.get("source_name")
+            else None
+        )
+    )
     return OpportunityDetailOut(
         **card.model_dump(),
         description=opp.description,
@@ -123,6 +137,8 @@ def _to_detail_out(
         attributes=dict(opp.attributes),
         application_url=opp.application_url,
         source_url=opp.source_url,
+        source_name=source_name,
+        last_checked_at=opp.last_checked_at,
         link_status=cast(Literal["ok", "broken", "unchecked"], opp.link_status),
         version=opp.version,
         created_at=opp.created_at,
@@ -146,6 +162,8 @@ def _to_admin_out(opp: Opportunity) -> AdminOpportunityOut:
         deadline_has_time=opp.deadline_has_time,
         is_rolling=opp.is_rolling,
         location=opp.location,
+        country=opp.country,
+        geographic_scope=cast(GeographicScopeLiteral | None, opp.geographic_scope),
         work_mode=cast(WorkModeLiteral | None, opp.work_mode),
         compensation_text=opp.compensation_text,
         attributes=dict(opp.attributes),
@@ -223,7 +241,7 @@ def _build_next_cursor(
             "id": str(last_opp.id),
         }
     elif effective_sort == "relevance":
-        assert last_opp.published_at is not None
+        published_val = last_opp.published_at or last_opp.created_at
         tier = ELIGIBILITY_RANK.get(last_match.eligibility_status, 4) if last_match else 4
         score = last_match.score if last_match else -1
         payload = {
@@ -232,14 +250,14 @@ def _build_next_cursor(
             "score": score,
             "is_null": last_opp.deadline_at is None,
             "deadline_at": last_opp.deadline_at.isoformat() if last_opp.deadline_at else None,
-            "published_at": last_opp.published_at.isoformat(),
+            "published_at": published_val.isoformat(),
             "id": str(last_opp.id),
         }
     else:
-        assert last_opp.published_at is not None
+        published_val = last_opp.published_at or last_opp.created_at
         payload = {
             "sort": "newest",
-            "published_at": last_opp.published_at.isoformat(),
+            "published_at": published_val.isoformat(),
             "id": str(last_opp.id),
         }
     return encode_cursor(payload, secret)
@@ -257,6 +275,7 @@ def list_public_opportunities(
     deadline_within_days: int | None = None,
     no_deadline: bool = False,
     location: str | None = None,
+    geographic_scope: list[str] | None = None,
     work_modes: list[str] | None = None,
     skills: list[str] | None = None,
     eligibility: list[str] | None = None,
@@ -281,6 +300,25 @@ def list_public_opportunities(
                 {"field": "work_mode", "issue": f"unsupported value: {m}"} for m in invalid_modes
             ],
         )
+
+    cleaned_geo_inputs = [g.strip().lower() for g in (geographic_scope or []) if g.strip()]
+    invalid_geo = [g for g in cleaned_geo_inputs if g not in _VALID_GEOGRAPHIC_SCOPE_FILTERS]
+    if invalid_geo:
+        raise AppError(
+            "Invalid geographic_scope filter value",
+            code="validation_error",
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            details=[
+                {"field": "geographic_scope", "issue": f"unsupported value: {g}"}
+                for g in invalid_geo
+            ],
+        )
+    expanded_geo_scopes: list[str] = []
+    for g in cleaned_geo_inputs:
+        if g == "india_or_global":
+            expanded_geo_scopes.extend(["india", "global"])
+        else:
+            expanded_geo_scopes.append(g)
 
     cleaned_eligibility = [item.strip().lower() for item in (eligibility or []) if item.strip()]
     invalid_eligibility = [
@@ -350,6 +388,7 @@ def list_public_opportunities(
         deadline_to=parsed_to,
         no_deadline=no_deadline,
         location=" ".join(location.split()) if location and location.strip() else None,
+        geographic_scopes=list(dict.fromkeys(expanded_geo_scopes)),
         work_modes=list(dict.fromkeys(cleaned_work_modes)),
         skill_filters=[s.strip() for s in (skills or []) if s.strip()],
         eligibility_statuses=list(dict.fromkeys(cleaned_eligibility)),
@@ -485,6 +524,13 @@ def create_opportunity_by_admin(
         organization_normalized=org_norm,
         canonical_url=canon_url,
     )
+    from app.ingestion.normalizer import classify_and_normalize_geography
+
+    geo = classify_and_normalize_geography(
+        location=payload.location,
+        work_mode=payload.work_mode,
+        context_text=f"{payload.title} {payload.description or ''}",
+    )
 
     opp = Opportunity(
         category_id=payload.category_id,
@@ -499,7 +545,9 @@ def create_opportunity_by_admin(
         deadline_at=payload.deadline_at,
         deadline_has_time=payload.deadline_has_time,
         is_rolling=payload.is_rolling,
-        location=payload.location,
+        location=geo.location or payload.location,
+        country=geo.country,
+        geographic_scope=geo.geographic_scope,
         work_mode=payload.work_mode,
         compensation_text=payload.compensation_text,
         attributes=dict(payload.attributes),
@@ -621,6 +669,8 @@ def update_opportunity_by_admin(
         "deadline_has_time",
         "is_rolling",
         "location",
+        "country",
+        "geographic_scope",
         "work_mode",
         "compensation_text",
         "attributes",
@@ -639,6 +689,15 @@ def update_opportunity_by_admin(
                     "new": _json_safe(new_val),
                 }
                 setattr(opp, field_name, new_val)
+            elif (
+                opp.primary_source_id is not None
+                and field_name in {"title", "organization", "location", "eligibility_text"}
+                and old_val is not None
+            ):
+                changes[field_name] = {
+                    "old": _json_safe(old_val),
+                    "new": _json_safe(new_val),
+                }
 
     opp.organization_normalized = normalize_organization(opp.organization)
     opp.canonical_url = canonicalize_url(opp.application_url)
@@ -647,6 +706,19 @@ def update_opportunity_by_admin(
         organization_normalized=opp.organization_normalized,
         canonical_url=opp.canonical_url,
     )
+    if "location" in fields_set or "work_mode" in fields_set:
+        from app.ingestion.normalizer import classify_and_normalize_geography
+
+        geo = classify_and_normalize_geography(
+            location=opp.location,
+            work_mode=opp.work_mode,
+            raw_country=opp.country if "country" in fields_set else None,
+            context_text=f"{opp.title} {opp.description or ''}",
+        )
+        if "country" not in fields_set:
+            opp.country = geo.country
+        if "geographic_scope" not in fields_set:
+            opp.geographic_scope = geo.geographic_scope
 
     if skill_assignments is not None:
         old_skills = sorted(
@@ -700,7 +772,12 @@ def approve_opportunity_by_admin(
     admin_user_id: UUID,
     payload: OpportunityApproveIn,
 ) -> tuple[AdminOpportunityOut, dict[str, Any]]:
-    """Approve and publish a pending or reported opportunity under row lock."""
+    """Approve and publish a pending or reported opportunity under row lock & safeguards."""
+    from sqlalchemy import select
+
+    from app.modules.audit.models import OpportunityAudit
+    from app.modules.opportunities.safeguards import evaluate_publication_blockers
+
     opp = _load_locked_mutable_opportunity(
         db,
         opportunity_id=opportunity_id,
@@ -720,6 +797,16 @@ def approve_opportunity_by_admin(
             code="validation_error",
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             details=[{"field": "deadline_at", "issue": "must be in the future before approval"}],
+        )
+
+    audit_row = db.scalar(select(OpportunityAudit).where(OpportunityAudit.opportunity_id == opp.id))
+    blockers = evaluate_publication_blockers(opp, audit_row, now=now)
+    if blockers:
+        raise AppError(
+            f"Publication blocked by safety guardrails: {'; '.join(blockers)}",
+            code="publication_safeguard_blocked",
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            details=[{"field": "publication_safeguards", "issue": item} for item in blockers],
         )
 
     from_status = opp.verification_status
@@ -792,6 +879,116 @@ def reject_opportunity_by_admin(
     assert loaded is not None
     out = _to_admin_out(loaded)
     return out, {"from_status": from_status, "to_status": "rejected", "reason": payload.reason}
+
+
+def expire_opportunity_by_admin(
+    db: Session,
+    *,
+    opportunity_id: UUID,
+    admin_user_id: UUID,
+    version: int,
+    reason: str,
+) -> tuple[AdminOpportunityOut, dict[str, Any]]:
+    """Mark an active or pending opportunity expired under row lock while preserving history."""
+    opp = _load_locked_mutable_opportunity(
+        db,
+        opportunity_id=opportunity_id,
+        expected_version=version,
+        archived_message="Archived opportunities cannot be expired",
+    )
+    if opp.verification_status not in _VALID_EXPIRE_SOURCES:
+        raise ConflictError(
+            f"Cannot expire an opportunity in '{opp.verification_status}' status",
+            code="invalid_transition",
+        )
+
+    now = utcnow()
+    from_status = opp.verification_status
+    opp.verification_status = "expired"
+    opp.updated_by = admin_user_id
+    opp.version = opp.version + 1
+    opp.updated_at = now
+    db.flush()
+
+    repository.add_verification_entry(
+        db,
+        opportunity_id=opp.id,
+        actor_user_id=admin_user_id,
+        action="expired",
+        from_status=from_status,
+        to_status="expired",
+        changes=None,
+        reason=reason,
+    )
+    db.refresh(opp)
+    loaded = repository.get_opportunity_by_id_for_admin(db, opportunity_id=opp.id)
+    assert loaded is not None
+    out = _to_admin_out(loaded)
+    return out, {"from_status": from_status, "to_status": "expired", "reason": reason}
+
+
+def mark_duplicate_by_admin(
+    db: Session,
+    *,
+    opportunity_id: UUID,
+    admin_user_id: UUID,
+    version: int,
+    duplicate_of_opportunity_id: UUID,
+    reason: str | None = None,
+) -> tuple[AdminOpportunityOut, dict[str, Any]]:
+    """Link opportunity as duplicate of another canonical opportunity without deletion."""
+    if duplicate_of_opportunity_id == opportunity_id:
+        raise ConflictError(
+            "An opportunity cannot be marked as a duplicate of itself",
+            code="invalid_duplicate_target",
+        )
+    opp = _load_locked_mutable_opportunity(
+        db,
+        opportunity_id=opportunity_id,
+        expected_version=version,
+        archived_message="Archived opportunities cannot be marked duplicate",
+    )
+    if opp.verification_status not in _VALID_DUPLICATE_SOURCES:
+        raise ConflictError(
+            f"Cannot mark duplicate on opportunity in '{opp.verification_status}' status",
+            code="invalid_transition",
+        )
+    target = repository.get_opportunity_by_id_for_admin(
+        db, opportunity_id=duplicate_of_opportunity_id
+    )
+    if target is None or target.archived_at is not None:
+        raise NotFoundError("Target canonical opportunity not found")
+
+    now = utcnow()
+    from_status = opp.verification_status
+    note = reason or f"Marked duplicate of {target.title} ({target.id})"
+    opp.duplicate_of_id = target.id
+    opp.verification_status = "rejected"
+    opp.updated_by = admin_user_id
+    opp.version = opp.version + 1
+    opp.updated_at = now
+    db.flush()
+
+    repository.add_verification_entry(
+        db,
+        opportunity_id=opp.id,
+        actor_user_id=admin_user_id,
+        action="merged",
+        from_status=from_status,
+        to_status="rejected",
+        changes={"duplicate_of_id": {"old": None, "new": str(target.id)}},
+        reason=note,
+    )
+    db.refresh(opp)
+    loaded = repository.get_opportunity_by_id_for_admin(db, opportunity_id=opp.id)
+    assert loaded is not None
+    out = _to_admin_out(loaded)
+    return out, {
+        "from_status": from_status,
+        "to_status": "rejected",
+        "duplicate_of_id": str(target.id),
+        "reason": note,
+    }
 
 
 def list_admin_opportunities(

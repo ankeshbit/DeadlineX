@@ -156,6 +156,9 @@ export function AdminAnalyticsPage() {
                     <p className="text-xs text-muted-foreground">
                       {data.opportunities.active_opportunities} active ·{" "}
                       {data.opportunities.expired_opportunities} expired
+                      {typeof data.opportunities.missing_deadlines_count === "number"
+                        ? ` · ${data.opportunities.missing_deadlines_count} no deadline`
+                        : ""}
                     </p>
                   </CardContent>
                 </Card>
@@ -261,6 +264,14 @@ export function AdminAnalyticsPage() {
                       </div>
                     ))
                   )}
+                  {(data.opportunities.by_geographic_scope ?? []).length > 0 && (
+                    <div className="border-t border-border pt-3 text-xs text-muted-foreground">
+                      Geographic distribution:{" "}
+                      {(data.opportunities.by_geographic_scope ?? [])
+                        .map((g) => `${formatLabel(g.key)}: ${g.count}`)
+                        .join(" · ")}
+                    </div>
+                  )}
                 </CardContent>
               </Card>
 
@@ -346,10 +357,43 @@ export function AdminAnalyticsPage() {
                 </CardTitle>
                 <CardDescription>
                   {data.ingestion.enabled_sources} of {data.ingestion.total_sources} sources enabled
-                  · {data.ingestion.failing_sources} currently have consecutive failures.
+                  · {data.ingestion.failing_sources} currently have consecutive failures ·{" "}
+                  {data.ingestion.pending_submissions_count ?? 0} pending verification.
                 </CardDescription>
               </CardHeader>
               <CardContent className="space-y-4">
+                <div className="flex flex-wrap gap-3 rounded-md border border-border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
+                  <span>
+                    Fetched:{" "}
+                    <strong className="text-foreground">
+                      {data.ingestion.items_found_in_window ?? 0}
+                    </strong>
+                  </span>
+                  <span>
+                    New:{" "}
+                    <strong className="text-foreground">
+                      {data.ingestion.items_new_in_window ?? 0}
+                    </strong>
+                  </span>
+                  <span>
+                    Updated:{" "}
+                    <strong className="text-foreground">
+                      {data.ingestion.items_changed_in_window ?? 0}
+                    </strong>
+                  </span>
+                  <span>
+                    Duplicates:{" "}
+                    <strong className="text-foreground">
+                      {data.ingestion.duplicates_detected_in_window ?? 0}
+                    </strong>
+                  </span>
+                  <span>
+                    Rejected:{" "}
+                    <strong className="text-foreground">
+                      {data.ingestion.items_rejected_in_window ?? 0}
+                    </strong>
+                  </span>
+                </div>
                 <div className="flex flex-wrap gap-2">
                   {data.ingestion.runs_in_window_by_status.map((bucket) => (
                     <Badge
@@ -384,7 +428,15 @@ export function AdminAnalyticsPage() {
                           <p className="text-xs text-muted-foreground">
                             Type: {src.source_type.toUpperCase()} · Last success:{" "}
                             {src.last_success_at ? formatDateTime(src.last_success_at) : "Never"}
+                            {src.last_run_status
+                              ? ` · Latest run: ${src.last_run_status} (${src.last_run_items_found ?? 0} found, ${src.last_run_items_new ?? 0} new)`
+                              : ""}
                           </p>
+                          {src.last_error_message && (
+                            <p className="text-xs text-destructive">
+                              Latest error: {src.last_error_message}
+                            </p>
+                          )}
                         </div>
                         <div className="flex items-center gap-2">
                           <Badge variant={src.enabled ? "success" : "neutral"}>

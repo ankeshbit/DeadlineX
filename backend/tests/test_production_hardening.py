@@ -16,7 +16,12 @@ from sqlalchemy import delete, select
 
 from app.core.config import Settings, validate_runtime_settings
 from app.core.db import session_scope
-from app.core.rate_limit import reset_local_rate_limits
+from app.core.rate_limit import (
+    _LOCAL_COUNTERS,
+    _MAX_LOCAL_COUNTERS,
+    _enforce_local_limit,
+    reset_local_rate_limits,
+)
 from app.core.security import (
     AppError,
     FirebaseAccountLifecycleManager,
@@ -26,6 +31,7 @@ from app.core.security import (
     get_account_lifecycle_manager,
     get_token_verifier,
 )
+from app.db.seed import seed_catalog
 from app.ingestion.connectors.base import ConnectorConfigError, get_connector
 from app.ingestion.fetcher import (
     SafeFetcher,
@@ -372,6 +378,9 @@ def test_rate_limits_429_headers_account_deletion_and_admin_isolation(
             # 5) Create saved item for student so we verify cascading deletion
             with session_scope(strict_settings) as db:
                 cat = db.scalar(select(Category).limit(1))
+                if cat is None:
+                    seed_catalog(db)
+                    cat = db.scalar(select(Category).limit(1))
                 assert cat is not None
                 opp = Opportunity(
                     category_id=cat.id,
@@ -527,3 +536,29 @@ def test_get_latest_runs_for_sources_returns_single_latest_row_per_source(
                 db.execute(
                     delete(OpportunitySource).where(OpportunitySource.id == created_source_id)
                 )
+
+
+def test_local_rate_limit_prunes_expired_and_caps_memory() -> None:
+    import time as _time
+
+    reset_local_rate_limits()
+    try:
+        now = _time.monotonic()
+        # Fill with expired entries up to the cap; next insert must prune them.
+        for i in range(_MAX_LOCAL_COUNTERS):
+            _LOCAL_COUNTERS[f"expired:{i}"] = (1, now - 10.0)
+        _enforce_local_limit("fresh:1", scope="test", max_requests=5, window_seconds=60)
+        assert len(_LOCAL_COUNTERS) == 1
+        assert "fresh:1" in _LOCAL_COUNTERS
+
+        # Fill with active entries up to the cap; earliest-expiring entry is evicted.
+        now = _time.monotonic()
+        for i in range(_MAX_LOCAL_COUNTERS - 1):
+            _LOCAL_COUNTERS[f"active:{i}"] = (1, now + 30.0 + i)
+        assert len(_LOCAL_COUNTERS) == _MAX_LOCAL_COUNTERS
+        _enforce_local_limit("active:overflow", scope="test", max_requests=5, window_seconds=60)
+        assert len(_LOCAL_COUNTERS) == _MAX_LOCAL_COUNTERS
+        assert "fresh:1" in _LOCAL_COUNTERS or "active:overflow" in _LOCAL_COUNTERS
+        assert "active:overflow" in _LOCAL_COUNTERS
+    finally:
+        reset_local_rate_limits()

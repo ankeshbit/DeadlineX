@@ -412,3 +412,86 @@ def test_email_delivery_backoff_permanent_failure_and_quota(test_settings: Setti
                 session.delete(o)
             for u in session.scalars(select(User).where(User.id.in_(created_uid))):
                 session.delete(u)
+
+
+class _CrashFirstProvider:
+    def __init__(self) -> None:
+        self.calls = 0
+
+    def send_email(
+        self,
+        *,
+        to_email: str,
+        subject: str,
+        body_text: str,
+        idempotency_key: str,
+    ) -> EmailSendResult:
+        self.calls += 1
+        if "Crash" in subject:
+            raise RuntimeError("boom")
+        return EmailSendResult(delivered=True, provider_message_id=f"msg-{self.calls}")
+
+
+def test_dispatch_email_provider_exception_marks_failed_and_continues(
+    test_settings: Settings,
+) -> None:
+    created_uid = []
+    created_opp = []
+    now = datetime.now(timezone.utc)
+    with session_scope(test_settings) as session:
+        user, opp = _seed_user_and_opp(
+            session,
+            deadline_at=now + timedelta(days=5),
+            deadline_has_time=True,
+        )
+        created_uid.append(user.id)
+        created_opp.append(opp.id)
+        n1 = Notification(
+            user_id=user.id,
+            type="deadline_reminder",
+            title="Crash 1",
+            body="Body",
+            channel="email",
+            status="pending",
+            dedupe_key=f"test-crash-1-{uuid4().hex}",
+        )
+        n2 = Notification(
+            user_id=user.id,
+            type="deadline_reminder",
+            title="Success 2",
+            body="Body",
+            channel="email",
+            status="pending",
+            dedupe_key=f"test-crash-2-{uuid4().hex}",
+        )
+        session.add_all([n1, n2])
+        session.flush()
+        n1_id, n2_id = n1.id, n2.id
+
+    try:
+        provider = _CrashFirstProvider()
+        with session_scope(test_settings) as session:
+            res = dispatch_pending_email_notifications(
+                session,
+                settings=test_settings,
+                email_provider=provider,
+                now=now,
+                hourly_quota=100,
+            )
+            assert res.failed == 1
+            assert res.sent == 1
+
+        with session_scope(test_settings) as session:
+            row1 = session.get(Notification, n1_id)
+            row2 = session.get(Notification, n2_id)
+            assert row1 is not None and row2 is not None
+            assert row1.status == "failed"
+            assert row1.attempts == 1
+            assert row1.last_error is not None and "RuntimeError: boom" in row1.last_error
+            assert row2.status == "sent"
+    finally:
+        with session_scope(test_settings) as session:
+            for o in session.scalars(select(Opportunity).where(Opportunity.id.in_(created_opp))):
+                session.delete(o)
+            for u in session.scalars(select(User).where(User.id.in_(created_uid))):
+                session.delete(u)
