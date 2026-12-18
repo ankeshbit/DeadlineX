@@ -77,6 +77,9 @@ def create_opportunity(
             ip=ip,
             user_agent=user_agent,
         )
+        from app.modules.audit.service import refresh_single_opportunity_audit_in_tx
+
+        refresh_single_opportunity_audit_in_tx(db, opportunity_id=out.id)
         db.commit()
         return out
     except Exception:

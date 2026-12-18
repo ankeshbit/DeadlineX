@@ -1,6 +1,7 @@
 import { FirebaseError, getApp, getApps, initializeApp, type FirebaseApp } from "firebase/app";
 import {
   GoogleAuthProvider,
+  applyActionCode as applyFirebaseActionCode,
   confirmPasswordReset,
   connectAuthEmulator,
   createUserWithEmailAndPassword,
@@ -36,6 +37,7 @@ export interface AuthClient {
   sendPasswordReset: (email: string) => Promise<void>;
   verifyPasswordResetCode: (oobCode: string) => Promise<string>;
   confirmPasswordReset: (oobCode: string, newPassword: string) => Promise<void>;
+  applyActionCode?: (oobCode: string) => Promise<void>;
   resendVerificationEmail: () => Promise<void>;
   reloadCurrentUser: () => Promise<AuthSessionUser | null>;
   signOut: () => Promise<void>;
@@ -80,7 +82,7 @@ function toSessionUser(user: FirebaseUser): AuthSessionUser {
   };
 }
 
-export const firebaseAuthClient: AuthClient = {
+export const firebaseAuthClient = {
   onAuthStateChanged(callback) {
     const auth = getFirebaseAuth();
     return onAuthStateChanged(auth, (fbUser) => {
@@ -140,6 +142,11 @@ export const firebaseAuthClient: AuthClient = {
     await confirmPasswordReset(auth, oobCode, newPassword);
   },
 
+  async applyActionCode(oobCode) {
+    const auth = getFirebaseAuth();
+    await applyFirebaseActionCode(auth, oobCode);
+  },
+
   async resendVerificationEmail() {
     const auth = getFirebaseAuth();
     if (!auth.currentUser) {
@@ -161,7 +168,7 @@ export const firebaseAuthClient: AuthClient = {
     const auth = getFirebaseAuth();
     await signOut(auth);
   },
-};
+} satisfies AuthClient;
 
 const FIREBASE_ERROR_MESSAGES: Record<string, string> = {
   "auth/email-already-in-use": "An account with this email already exists.",
@@ -173,10 +180,17 @@ const FIREBASE_ERROR_MESSAGES: Record<string, string> = {
   "auth/weak-password": "Password must be at least 8 characters long.",
   "auth/too-many-requests": "Too many attempts. Please wait a moment and try again.",
   "auth/popup-closed-by-user": "Google sign-in popup was closed before finishing.",
+  "auth/popup-blocked": "Google sign-in popup was blocked by your browser. Please allow popups and try again.",
   "auth/cancelled-popup-request": "Sign-in popup request was cancelled.",
+  "auth/unauthorized-domain": "Google sign-in is not authorized for this domain yet.",
+  "auth/operation-not-allowed": "This sign-in method is not enabled right now.",
+  "auth/account-exists-with-different-credential":
+    "An account already exists with this email using a different sign-in method.",
+  "auth/user-token-expired": "Your session has expired. Please log in again.",
+  "auth/requires-recent-login": "Please log in again before completing this sensitive action.",
   "auth/network-request-failed": "Network error contacting authentication service.",
-  "auth/expired-action-code": "This reset link has expired. Please request a new one.",
-  "auth/invalid-action-code": "This reset link is invalid or has already been used.",
+  "auth/expired-action-code": "This link has expired. Please request a new one.",
+  "auth/invalid-action-code": "This link is invalid or has already been used.",
 };
 
 export function mapFirebaseError(error: unknown): string {

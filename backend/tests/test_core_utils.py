@@ -1,6 +1,6 @@
 """Unit and lifecycle tests for db engine, sessions, errors, cursors, and time utilities."""
 
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Annotated
 from uuid import uuid4
 from zoneinfo import ZoneInfo
@@ -369,3 +369,208 @@ def test_date_only_and_exact_time_reminder_regression_cases() -> None:
     )
     assert fire_exact_1d.tzinfo == timezone.utc
     assert fire_exact_1d.astimezone(ist) == datetime(2026, 12, 19, 17, 0, 0, tzinfo=ist)
+
+
+@pytest.mark.parametrize(
+    "bad_cursor",
+    [
+        "é.abc",
+        "abc.é",
+        "é",
+        "🚀.sig",
+        "payload." + ("a" * 2048),
+        "",
+        ".",
+        ".sig",
+        "payload.",
+        "no-dot",
+        "abc\u00e9.def",
+    ],
+)
+def test_decode_cursor_rejects_malformed_and_non_ascii_inputs(bad_cursor: str) -> None:
+    with pytest.raises(BadRequestError):
+        decode_cursor(bad_cursor, "test-signing-secret")
+
+
+def test_opportunities_api_returns_400_for_non_ascii_cursor(test_settings: Settings) -> None:
+    app = create_app(test_settings)
+    with TestClient(app) as client:
+        for bad_cursor in ("é.abc", "abc.é"):
+            resp = client.get("/v1/opportunities", params={"cursor": bad_cursor})
+            assert resp.status_code == 400
+            assert resp.json()["error"]["code"] == "bad_request"
+
+
+def test_far_west_timezone_day_of_reminder_clamped_before_deadline() -> None:
+    deadline_utc = date_only_to_ist_eod_utc(date(2026, 12, 20))
+    # India remains unchanged at 09:00 IST (03:30 UTC)
+    fire_ist = compute_reminder_fire_at(
+        deadline_at=deadline_utc,
+        deadline_has_time=False,
+        offset_minutes=0,
+        user_timezone="Asia/Kolkata",
+    )
+    assert fire_ist == datetime(2026, 12, 20, 3, 30, 0, tzinfo=timezone.utc)
+
+    # Far-west timezones would fall after or <2h before 18:29:59 UTC; clamp strictly before deadline
+    for tz_name in ("Pacific/Honolulu", "Pacific/Pago_Pago", "America/Los_Angeles"):
+        fire_west = compute_reminder_fire_at(
+            deadline_at=deadline_utc,
+            deadline_has_time=False,
+            offset_minutes=0,
+            user_timezone=tz_name,
+        )
+        assert fire_west < deadline_utc
+        assert fire_west == deadline_utc - timedelta(hours=2)
+
+
+def test_cors_on_middleware_413_400_500_and_streaming_body_limit() -> None:
+    from fastapi import Request as FastAPIRequest
+
+    settings = Settings(
+        app_env="test",
+        cors_origins="http://localhost:5173",
+        max_request_body_bytes=4096,
+    )
+    app = create_app(settings)
+    chunks_consumed = 0
+
+    @app.post("/_test-stream")
+    async def _echo(request: FastAPIRequest) -> dict[str, int]:
+        body = await request.body()
+        return {"bytes": len(body)}
+
+    @app.get("/_test-boom")
+    def _boom() -> None:
+        raise RuntimeError("unhandled boom")
+
+    with TestClient(app, raise_server_exceptions=False) as client:
+        # 1. Oversized POST with Content-Length -> 413 with CORS & security headers
+        r_413 = client.post(
+            "/_test-stream",
+            content=b"a" * 5000,
+            headers={"Origin": "http://localhost:5173"},
+        )
+        assert r_413.status_code == 413
+        assert r_413.headers.get("access-control-allow-origin") == "http://localhost:5173"
+        assert r_413.headers.get("x-request-id")
+        assert r_413.headers.get("x-content-type-options") == "nosniff"
+
+        # 2. Oversized streamed body without Content-Length aborts before reading trailing chunks
+        async def _verify_streaming_abort() -> None:
+            nonlocal chunks_consumed
+            received_responses: list[dict[str, object]] = []
+            chunk_index = 0
+
+            async def _receive() -> dict[str, object]:
+                nonlocal chunk_index, chunks_consumed
+                chunk_index += 1
+                chunks_consumed += 1
+                if chunk_index <= 50:
+                    return {
+                        "type": "http.request",
+                        "body": b"x" * 1024,
+                        "more_body": chunk_index < 50,
+                    }
+                return {"type": "http.request", "body": b"", "more_body": False}
+
+            async def _send(message: dict[str, object]) -> None:
+                received_responses.append(message)
+
+            scope = {
+                "type": "http",
+                "asgi": {"version": "3.0"},
+                "http_version": "1.1",
+                "method": "POST",
+                "scheme": "http",
+                "path": "/_test-stream",
+                "raw_path": b"/_test-stream",
+                "query_string": b"",
+                "headers": [(b"origin", b"http://localhost:5173")],
+                "client": ("127.0.0.1", 12345),
+                "server": ("testserver", 80),
+            }
+            await app(scope, _receive, _send)
+            start_msg = next(m for m in received_responses if m["type"] == "http.response.start")
+            assert start_msg["status"] == 413
+            hdrs = {k.lower(): v for k, v in start_msg["headers"]}  # type: ignore[attr-defined]
+            assert hdrs.get(b"access-control-allow-origin") == b"http://localhost:5173"
+
+        import asyncio
+
+        asyncio.run(_verify_streaming_abort())
+        # Stopped as soon as total_bytes > 4096 (chunk 5 of 50) instead of buffering all 50 chunks
+        assert chunks_consumed < 10
+
+        # 3. Valid small streamed POST works cleanly
+        r_ok = client.post(
+            "/_test-stream",
+            content=b"hello",
+            headers={"Origin": "http://localhost:5173"},
+        )
+        assert r_ok.status_code == 200
+        assert r_ok.json() == {"bytes": 5}
+
+        # 4. Middleware 400 Invalid Content-Length includes CORS
+        r_400 = client.post(
+            "/_test-stream",
+            content=b"hi",
+            headers={"Origin": "http://localhost:5173", "Content-Length": "abc"},
+        )
+        assert r_400.status_code == 400
+        assert r_400.headers.get("access-control-allow-origin") == "http://localhost:5173"
+
+        # 5. Unhandled 500 includes CORS, X-Request-ID, and security headers
+        r_500 = client.get("/_test-boom", headers={"Origin": "http://localhost:5173"})
+        assert r_500.status_code == 500
+        assert r_500.headers.get("access-control-allow-origin") == "http://localhost:5173"
+        assert r_500.headers.get("x-request-id")
+        assert r_500.headers.get("x-content-type-options") == "nosniff"
+
+
+def test_celery_time_limit_settings_validation() -> None:
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError, match="CELERY_TASK_SOFT_TIME_LIMIT_SECONDS"):
+        Settings(
+            _env_file=None,
+            celery_task_time_limit_seconds=240,
+            celery_task_soft_time_limit_seconds=240,
+        )
+
+    with pytest.raises(ValidationError, match="CELERY_TASK_SOFT_TIME_LIMIT_SECONDS"):
+        Settings(
+            _env_file=None,
+            celery_task_time_limit_seconds=200,
+            celery_task_soft_time_limit_seconds=250,
+        )
+
+
+def test_forwarded_allow_ips_defaults_and_staging_warning(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    import logging
+
+    from app.core.config import validate_runtime_settings
+
+    default_settings = Settings(_env_file=None)
+    assert default_settings.forwarded_allow_ips != "*"
+
+    staging_settings = Settings(
+        _env_file=None,
+        app_env="staging",
+        cors_origins="https://staging.deadlinex.in",
+        cursor_signing_secret="s" * 40,
+        firebase_auth_emulator_host=None,
+        email_provider="smtp",
+        forwarded_allow_ips=None,
+    )
+    cfg_logger = logging.getLogger("app.core.config")
+    cfg_logger.addHandler(caplog.handler)
+    try:
+        caplog.clear()
+        with caplog.at_level("WARNING", logger="app.core.config"):
+            validate_runtime_settings(staging_settings)
+        assert any("FORWARDED_ALLOW_IPS is unset" in rec.message for rec in caplog.records)
+    finally:
+        cfg_logger.removeHandler(caplog.handler)

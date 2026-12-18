@@ -68,8 +68,6 @@ def evaluate_reminder_source_eligibility(
         )
 
     if is_saved and remind_saved_opportunities:
-        if application_status is not None and not remind_tracked_applications:
-            return SourceEligibilityResult(True, "saved", "Saved opportunity reminder")
         return SourceEligibilityResult(True, "saved", "Saved opportunity reminder")
 
     return SourceEligibilityResult(False, None, "Opportunity is neither actively saved nor tracked")

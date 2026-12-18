@@ -13,7 +13,7 @@ from datetime import datetime
 from decimal import Decimal
 from threading import Lock
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from redis import Redis
 from sqlalchemy import select
@@ -64,6 +64,64 @@ _LOCAL_LOCKS_GUARD = Lock()
 _LOCAL_SOURCE_LOCKS: dict[UUID, Lock] = {}
 _AUTO_DISABLE_FAILURE_THRESHOLD = 5
 
+_RELEASE_SOURCE_LOCK_LUA = """
+if redis.call('GET', KEYS[1]) == ARGV[1] then
+    return redis.call('DEL', KEYS[1])
+end
+return 0
+"""
+
+_EXTEND_SOURCE_LOCK_LUA = """
+if redis.call('GET', KEYS[1]) == ARGV[1] then
+    return redis.call('EXPIRE', KEYS[1], tonumber(ARGV[2]))
+end
+return 0
+"""
+
+
+def _source_lock_ttl_seconds(settings: Settings) -> int:
+    """Derive source ingestion lock TTL from configured Celery hard limit plus margin."""
+    return max(60, int(settings.celery_task_time_limit_seconds) + 120)
+
+
+@dataclass(slots=True)
+class _SourceRunLockLease:
+    """Token-owned distributed lock lease supporting safe conditional TTL extension."""
+
+    redis_client: Redis | None
+    lock_key: str
+    lock_token: str
+    ttl_seconds: int
+    last_extended_at: float = field(default_factory=time.monotonic)
+
+    def extend(self, *, force: bool = False) -> bool:
+        """Refresh TTL if owned by this lease when at least 1/3 of TTL has elapsed."""
+        if self.redis_client is None:
+            return True
+        now = time.monotonic()
+        if not force and (now - self.last_extended_at) < max(1.0, self.ttl_seconds / 3.0):
+            return False
+        try:
+            extended = bool(
+                self.redis_client.eval(
+                    _EXTEND_SOURCE_LOCK_LUA,
+                    1,
+                    self.lock_key,
+                    self.lock_token,
+                    str(self.ttl_seconds),
+                )
+            )
+            if extended:
+                self.last_extended_at = now
+            return extended
+        except Exception:
+            logger.warning(
+                "Failed extending Redis lock TTL for key %s",
+                self.lock_key,
+                exc_info=True,
+            )
+            return False
+
 
 @dataclass(frozen=True, slots=True)
 class PipelineStageOutcome:
@@ -82,6 +140,7 @@ class PipelineStageOutcome:
     disposition: (
         str  # created_pending | staged_needs_org | duplicate_existing | rejected | unchanged
     )
+    opportunity_id: UUID | None = None
 
 
 @dataclass(slots=True)
@@ -93,10 +152,12 @@ class IngestionRunSummary:
 
 
 @contextmanager
-def _acquire_source_run_lock(settings: Settings, source_id: UUID) -> Iterator[None]:
+def _acquire_source_run_lock(settings: Settings, source_id: UUID) -> Iterator[_SourceRunLockLease]:
     """Acquire non-blocking distributed lock per source_id via Redis or local fallback."""
     redis_client: Redis | None = None
     lock_key = f"ingestion:source_lock:{source_id}"
+    lock_token = str(uuid4())
+    ttl_seconds = _source_lock_ttl_seconds(settings)
     acquired_redis = False
 
     try:
@@ -105,7 +166,7 @@ def _acquire_source_run_lock(settings: Settings, source_id: UUID) -> Iterator[No
             socket_connect_timeout=2,
             socket_timeout=2,
         )
-        acquired_redis = bool(redis_client.set(lock_key, "1", nx=True, ex=600))
+        acquired_redis = bool(redis_client.set(lock_key, lock_token, nx=True, ex=ttl_seconds))
     except Exception:
         logger.warning(
             "Redis unavailable for ingestion run lock; falling back to local process lock",
@@ -123,11 +184,17 @@ def _acquire_source_run_lock(settings: Settings, source_id: UUID) -> Iterator[No
                 "An ingestion run is already in progress for this source",
                 code="run_in_progress",
             )
+        lease = _SourceRunLockLease(
+            redis_client=redis_client,
+            lock_key=lock_key,
+            lock_token=lock_token,
+            ttl_seconds=ttl_seconds,
+        )
         try:
-            yield
+            yield lease
         finally:
             try:
-                redis_client.delete(lock_key)
+                redis_client.eval(_RELEASE_SOURCE_LOCK_LUA, 1, lock_key, lock_token)
             except Exception:
                 logger.warning("Failed deleting Redis lock for source %s", source_id, exc_info=True)
             redis_client.close()
@@ -141,7 +208,12 @@ def _acquire_source_run_lock(settings: Settings, source_id: UUID) -> Iterator[No
             code="run_in_progress",
         )
     try:
-        yield
+        yield _SourceRunLockLease(
+            redis_client=None,
+            lock_key=lock_key,
+            lock_token=lock_token,
+            ttl_seconds=ttl_seconds,
+        )
     finally:
         local_lock.release()
 
@@ -524,6 +596,7 @@ def _process_raw_entry(
             duplicate_candidate_id=raw_item.opportunity_id,
             exact_duplicate_id=raw_item.opportunity_id,
             disposition="unchanged",
+            opportunity_id=raw_item.opportunity_id,
         )
 
     category_obj = (
@@ -649,6 +722,7 @@ def _process_raw_entry(
             duplicate_candidate_id=dup.candidate_opportunity_id,
             exact_duplicate_id=dup.exact_opportunity_id,
             disposition="updated_existing" if updated else "duplicate_existing",
+            opportunity_id=dup.exact_opportunity_id,
         )
 
     job = ExtractionJob(
@@ -806,6 +880,7 @@ def _process_raw_entry(
         duplicate_candidate_id=dup.candidate_opportunity_id,
         exact_duplicate_id=None,
         disposition=disposition,
+        opportunity_id=created_opp_id,
     )
 
 
@@ -815,7 +890,7 @@ def _reconcile_removed_source_opportunities(
     source: OpportunitySource,
     seen_external_ids: set[str],
     now: datetime,
-) -> int:
+) -> list[UUID]:
     """Mark opportunities closed/expired when absent from a clean non-truncated HTTP 200 snapshot.
 
     Never deletes historical opportunities, applications, bookmarks, or verification logs.
@@ -835,7 +910,7 @@ def _reconcile_removed_source_opportunities(
         stmt = stmt.where(OpportunityRawItem.external_id.notin_(seen_external_ids))
 
     missing_opps = list(db.scalars(stmt.distinct()).all())
-    retired_count = 0
+    retired_ids: list[UUID] = []
     for opp in missing_opps:
         prev_status = opp.verification_status
         prev_link_status = opp.link_status
@@ -876,8 +951,8 @@ def _reconcile_removed_source_opportunities(
                 now=now,
             )
             matching_service.refresh_matches_for_opportunity(db, opportunity_id=opp.id)
-        retired_count += 1
-    return retired_count
+        retired_ids.append(opp.id)
+    return retired_ids
 
 
 def run_source_ingestion(
@@ -919,7 +994,7 @@ def run_source_ingestion(
         allowed_domains=resolved_settings.ingestion_allowed_domain_list or None,
     )
 
-    with _acquire_source_run_lock(resolved_settings, source.id):
+    with _acquire_source_run_lock(resolved_settings, source.id) as lock_lease:
         now = utcnow()
         run = OpportunitySourceRun(
             source_id=source.id,
@@ -1033,6 +1108,7 @@ def run_source_ingestion(
                 )
                 seen_page_ext_ids: set[str] = set()
                 for page_offset in range(max_pages):
+                    lock_lease.extend()
                     if len(entries) >= max_items_cfg:
                         pagination_truncated = True
                         break
@@ -1108,6 +1184,7 @@ def run_source_ingestion(
             run.items_found = len(entries)
 
             for idx, entry in enumerate(entries):
+                lock_lease.extend()
                 try:
                     outcome = _process_raw_entry(
                         db,
@@ -1134,6 +1211,7 @@ def run_source_ingestion(
                         }
                     )
 
+            retired_ids: list[UUID] = []
             seen_ext_ids = {e.external_id for e in entries if e.external_id}
             is_partial_cfg = bool((source.config or {}).get("partial_snapshot"))
             if (
@@ -1143,12 +1221,39 @@ def run_source_ingestion(
                 and len(entries) < max_items_cfg
                 and bool(seen_ext_ids)
             ):
-                _reconcile_removed_source_opportunities(
+                retired_ids = _reconcile_removed_source_opportunities(
                     db,
                     source=source,
                     seen_external_ids=seen_ext_ids,
                     now=now,
                 )
+
+            affected_audit_ids = [
+                outcome.opportunity_id
+                for outcome in outcomes
+                if outcome.opportunity_id is not None
+                and outcome.disposition in {"created_pending", "updated_existing"}
+            ]
+            candidate_opp_ids = {
+                outcome.opportunity_id for outcome in outcomes if outcome.opportunity_id is not None
+            }
+            if candidate_opp_ids:
+                from app.modules.audit.models import OpportunityAudit
+
+                audited_ids = set(
+                    db.scalars(
+                        select(OpportunityAudit.opportunity_id).where(
+                            OpportunityAudit.opportunity_id.in_(candidate_opp_ids)
+                        )
+                    ).all()
+                )
+                for oid in candidate_opp_ids - audited_ids:
+                    affected_audit_ids.append(oid)
+            affected_audit_ids.extend(retired_ids)
+            if affected_audit_ids:
+                from app.modules.audit.service import refresh_opportunities_audit_in_tx
+
+                refresh_opportunities_audit_in_tx(db, opportunity_ids=affected_audit_ids)
 
             run.errors = run_errors or None
             if run_errors and run.items_parsed > 0:

@@ -88,6 +88,14 @@ _INDIAN_ORG_HINTS: tuple[tuple[str, str, str], ...] = (
     ("hamirpur", "Hamirpur, Himachal Pradesh, India", "India"),
     ("rajpura", "Rajpura, Punjab, India", "India"),
 )
+_FFE_NEGATED_YEAR_RE = re.compile(
+    r"\b([1-5])(?:st|nd|rd|th)\s+year\b[^.\n]{0,40}\b(?:not\s+eligible|ineligible)\b",
+    re.IGNORECASE,
+)
+_INCOME_CAP_COMP_RE = re.compile(
+    r"(?:family\s+income|annual\s+income|gross\s+income)[^.\n]{0,40}(?:INR|₹|Rs\.?)\s*[1-9][\d,]*",
+    re.IGNORECASE,
+)
 _SHORTENER_HOSTS = frozenset({"bit.ly", "tinyurl.com", "t.co", "goo.gl", "ow.ly", "rb.gy", "is.gd"})
 
 
@@ -219,6 +227,15 @@ def _evaluate_link(
             None,
             "Malformed or non-HTTP(S) application URL",
             ["Invalid application URL scheme/host"],
+        )
+    if opp.link_status == "broken" and url_check is None:
+        return (
+            "broken",
+            None,
+            None,
+            opp.last_checked_at,
+            "Opportunity application link is marked broken / removed upstream",
+            ["Application link marked broken"],
         )
     if host in _SHORTENER_HOSTS:
         warnings.append(f"Shortened URL host ({host}) requires manual destination check")
@@ -481,6 +498,14 @@ def _build_duplicate_map(
             )
 
     for idx, opp in enumerate(opportunities):
+        if opp.duplicate_of_id is not None:
+            result[opp.id] = (
+                "true_duplicate",
+                f"confirmed_duplicate_{opp.duplicate_of_id}",
+                "link_as_duplicate",
+                [f"Confirmed duplicate of opportunity {opp.duplicate_of_id}"],
+            )
+            continue
         if idx in grouped:
             result[opp.id] = grouped[idx]
             continue
@@ -800,6 +825,39 @@ def evaluate_all_opportunities(
                         "manual_approval_required": True,
                     }
                 )
+            elif "current_years" in elig_dict and any(
+                int(m.group(1)) in elig_dict.get("current_years", [])
+                for m in _FFE_NEGATED_YEAR_RE.finditer(desc)
+            ):
+                eligibility_quality = "incorrect"
+                warnings.append(
+                    "Extracted current_years contradicts negated year restriction in description "
+                    "(e.g., '2nd year or above are not eligible')"
+                )
+                proposals.append(
+                    {
+                        "field": "eligibility",
+                        "existing_value": elig_dict,
+                        "proposed_value": {
+                            **{k: v for k, v in elig_dict.items() if k not in {"open_to_all"}},
+                            "current_years": [1],
+                        }
+                        if "first-year" in desc_l or "first year" in desc_l
+                        else {
+                            k: v
+                            for k, v in elig_dict.items()
+                            if k not in {"current_years", "open_to_all"}
+                        },
+                        "reason": (
+                            "Negated year phrase ('not eligible') was mistakenly captured into "
+                            "current_years"
+                        ),
+                        "evidence_url": opp.source_url,
+                        "evidence_timestamp": now.isoformat(),
+                        "confidence": "high",
+                        "manual_approval_required": True,
+                    }
+                )
             elif "related field" in desc_l or "equivalent" in desc_l:
                 eligibility_quality = "partially_verified"
                 warnings.append(
@@ -870,7 +928,7 @@ def evaluate_all_opportunities(
         else:
             deadline_quality = "not_available"
 
-        # Check fee accidentally parsed as compensation_text (e.g., '₹ 400', '₹600')
+        # Check fee or income ceiling accidentally parsed as compensation_text
         if (
             opp.compensation_text
             and opp.compensation_text.strip() in {"₹ 400", "₹400", "₹600", "₹ 600"}
@@ -894,9 +952,34 @@ def evaluate_all_opportunities(
                     "manual_approval_required": True,
                 }
             )
+        elif opp.compensation_text and _INCOME_CAP_COMP_RE.search(desc):
+            income_match = _INCOME_CAP_COMP_RE.search(desc)
+            if (
+                income_match
+                and opp.compensation_text.strip().lower() in income_match.group(0).lower()
+            ):
+                warnings.append(
+                    f"Compensation field '{opp.compensation_text}' appears to be a family income "
+                    "eligibility cap rather than scholarship award amount"
+                )
+                proposals.append(
+                    {
+                        "field": "compensation_text",
+                        "existing_value": opp.compensation_text,
+                        "proposed_value": None,
+                        "reason": (
+                            "Family income eligibility ceiling was mistakenly captured as "
+                            "compensation_text"
+                        ),
+                        "evidence_url": opp.source_url,
+                        "evidence_timestamp": now.isoformat(),
+                        "confidence": "high",
+                        "manual_approval_required": True,
+                    }
+                )
 
         # 5. Opportunity Status
-        if link_status == "broken":
+        if link_status == "broken" or opp.verification_status == "expired":
             opp_status = "registration_closed"
         elif redir_url and urlsplit(redir_url).path.rstrip("/") in {"", "/careers", "/jobs"}:
             opp_status = "potentially_withdrawn"
@@ -1046,6 +1129,10 @@ def evaluate_all_opportunities(
         if dup_status == "true_duplicate":
             recommended_action = "mark_duplicate"
             audit_status = "duplicate_candidate"
+        elif opp.verification_status == "rejected":
+            recommended_action = "reject"
+            audit_status = "reject_recommended"
+            warnings.append("Opportunity was explicitly rejected by an administrator")
         elif "sample_test_listing" in risk_indicators:
             recommended_action = "reject"
             audit_status = "reject_recommended"

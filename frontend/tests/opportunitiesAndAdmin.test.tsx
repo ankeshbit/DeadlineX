@@ -490,12 +490,14 @@ describe("Opportunities student feed and Admin publishing UI", () => {
       </QueryClientProvider>,
     );
 
-    expect(await screen.findByText("No matching opportunities")).toBeInTheDocument();
+    expect(await screen.findByText("No verified opportunities published yet")).toBeInTheDocument();
 
     fireEvent.change(screen.getByLabelText("Filter by location"), {
       target: { value: "Bengaluru" },
     });
     fireEvent.click(screen.getByRole("button", { name: "Search" }));
+
+    expect(await screen.findByText("No matching opportunities")).toBeInTheDocument();
 
     await waitFor(() => {
       expect(requestedUrls.some((u) => u.includes("location=Bengaluru"))).toBe(true);
@@ -665,5 +667,56 @@ describe("Opportunities student feed and Admin publishing UI", () => {
     expect(
       screen.getByText(/Eligibility information unavailable — confirm criteria/i),
     ).toBeInTheDocument();
+  });
+
+  it("explains honestly when no verified opportunities are published yet", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/v1/auth/sync")) {
+        return jsonResp({
+          id: "00000000-0000-0000-0000-000000000099",
+          email: "student@college.edu.in",
+          email_verified: true,
+          role: "student",
+          onboarding_completed: true,
+        });
+      }
+      if (url.endsWith("/v1/me")) return jsonResp(makeMe("student"));
+      if (url.endsWith("/v1/categories")) return jsonResp({ items: [CAT_INTERNSHIPS] });
+      if (url.endsWith("/v1/filters/meta")) {
+        return jsonResp({ categories: [], work_modes: [], top_skills: [] });
+      }
+      if (url.includes("/v1/opportunities")) {
+        return jsonResp({ items: [], next_cursor: null });
+      }
+      return jsonResp({ error: { code: "not_found", message: url } }, 404);
+    });
+
+    const client = createApiClient({
+      baseUrl: "http://localhost:8000",
+      fetchFn: fetchMock,
+      getToken: async () => "tok-student",
+    });
+
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <ThemeProvider>
+          <ToastProvider>
+            <AuthProvider authClient={makeStubAuth("student")} client={client}>
+              <MemoryRouter initialEntries={["/opportunities"]}>
+                <Routes>
+                  <Route path="/opportunities" element={<OpportunitiesPage />} />
+                </Routes>
+              </MemoryRouter>
+            </AuthProvider>
+          </ToastProvider>
+        </ThemeProvider>
+      </QueryClientProvider>,
+    );
+
+    expect(
+      await screen.findByText("No verified opportunities published yet"),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Clear filters" })).not.toBeInTheDocument();
   });
 });

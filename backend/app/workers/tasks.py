@@ -33,7 +33,6 @@ _TRANSIENT_EXCEPTIONS = (
     SQLAlchemyError,
     ConnectionError,
     TimeoutError,
-    OSError,
     SoftTimeLimitExceeded,
 )
 

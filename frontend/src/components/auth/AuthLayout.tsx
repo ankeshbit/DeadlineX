@@ -4,7 +4,7 @@ import { Link } from "react-router-dom";
 
 import { LegalFooter } from "@/components/common/LegalFooter";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardDescription, CardHeader } from "@/components/ui/card";
 import { useTheme } from "@/providers/ThemeProvider";
 
 export function AuthLayout({
@@ -42,7 +42,7 @@ export function AuthLayout({
       <main className="flex flex-1 items-center justify-center px-4 py-10">
         <Card className="w-full max-w-md">
           <CardHeader>
-            <CardTitle className="text-xl">{title}</CardTitle>
+            <h1 className="text-xl font-semibold leading-tight tracking-tight">{title}</h1>
             <CardDescription>{description}</CardDescription>
           </CardHeader>
           <CardContent>{children}</CardContent>

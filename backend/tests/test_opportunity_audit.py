@@ -1120,3 +1120,481 @@ def test_phase6_publication_safeguards_correction_decisions_concurrency_and_visi
         db.execute(
             delete(OpportunityAudit).where(OpportunityAudit.opportunity_id.in_(created["opp_ids"]))
         )
+
+
+def test_phase9_auto_audit_on_ingestion_creation_expiry_idempotency_and_preservation(
+    test_settings: Settings,
+    audit_env: tuple[TestClient, _StubTokenVerifier, dict[str, list[UUID]]],
+) -> None:
+    """Verify ingestion/creation create audits atomically and recomputation preserves state."""
+    from app.ingestion.pipeline import run_source_ingestion
+
+    client, _verifier, created = audit_env
+    future_iso = (datetime.now(timezone.utc) + timedelta(days=20)).isoformat()
+    slug = uuid4().hex[:8]
+    feed_url = f"https://unstop.com/api/public/p9-test/{slug}"
+
+    # 1. Ingestion run automatically creates OpportunityAudit inside same transaction
+    with session_scope(test_settings) as db:
+        src = OpportunitySource(
+            name=f"P9 AutoAudit Source {slug}",
+            base_url=feed_url,
+            source_type="api",
+            connector_key="json_api_generic",
+            config={
+                "items_path": "items",
+                "default_category": "internships",
+                "fields": {
+                    "external_id": "id",
+                    "title": "title",
+                    "organization": "org",
+                    "description": "description",
+                    "application_url": "apply_url",
+                    "source_url": "source_url",
+                    "deadline": "deadline",
+                    "location": "location",
+                },
+            },
+            terms_reviewed_at=datetime.now(timezone.utc),
+            enabled=True,
+        )
+        db.add(src)
+        db.flush()
+        created["source_ids"].append(src.id)
+        src_id = src.id
+
+    payload_1 = json.dumps(
+        {
+            "items": [
+                {
+                    "id": f"p9-ext-{slug}",
+                    "title": "P9 Software Engineering Internship",
+                    "org": "Acme Tech India",
+                    "description": "Summer internship for B.Tech CSE/IT students in Bengaluru.",
+                    "apply_url": f"https://unstop.com/internships/p9-test-{slug}",
+                    "source_url": f"https://unstop.com/internships/p9-test-{slug}",
+                    "deadline": future_iso,
+                    "location": "Bengaluru, India",
+                }
+            ]
+        }
+    )
+
+    def _transport_first(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/robots.txt"):
+            return httpx.Response(200, text="User-agent: *\nAllow: /\n", request=request)
+        return httpx.Response(
+            200,
+            text=payload_1,
+            headers={"content-type": "application/json"},
+            request=request,
+        )
+
+    fetcher_1 = SafeFetcher(
+        transport=httpx.MockTransport(_transport_first),
+        resolver=lambda _h, _p: ["93.184.216.34"],
+        max_retries=0,
+    )
+    with session_scope(test_settings) as db:
+        summary = run_source_ingestion(
+            db, source_id=src_id, fetcher=fetcher_1, settings=test_settings
+        )
+        assert summary.run.items_new == 1
+
+    with session_scope(test_settings) as db:
+        ingested_opp = db.scalar(select(Opportunity).where(Opportunity.primary_source_id == src_id))
+        assert ingested_opp is not None
+        ingested_id = ingested_opp.id
+        created["opp_ids"].append(ingested_id)
+        assert ingested_opp.verification_status == "pending_verification"
+
+        audit_row = db.scalar(
+            select(OpportunityAudit).where(OpportunityAudit.opportunity_id == ingested_id)
+        )
+        assert audit_row is not None
+
+        # Simulate concurrent IntegrityError insert race safely via _persist_evaluated_audit_row
+        ev_mock = evaluate_all_opportunities(
+            [ingested_opp],
+            {},
+            {},
+            now=datetime.now(timezone.utc),
+        )[0]
+        raced_row = audit_service._persist_evaluated_audit_row(
+            db,
+            existing_row=None,
+            ev_item=ev_mock,
+            now=datetime.now(timezone.utc),
+        )
+        assert raced_row.id == audit_row.id
+
+    # 2. Removing upstream item marks expired and syncs audit row to expired_or_closed
+    payload_2 = json.dumps(
+        {
+            "items": [
+                {
+                    "id": f"p9-ext-replacement-{slug}",
+                    "title": "P9 Replacement Engineering Internship",
+                    "org": "Acme Tech India",
+                    "description": "Replacement internship for B.Tech students.",
+                    "apply_url": f"https://unstop.com/internships/p9-rep-{slug}",
+                    "source_url": f"https://unstop.com/internships/p9-rep-{slug}",
+                    "deadline": future_iso,
+                    "location": "Bengaluru, India",
+                }
+            ]
+        }
+    )
+
+    def _transport_second(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/robots.txt"):
+            return httpx.Response(200, text="User-agent: *\nAllow: /\n", request=request)
+        return httpx.Response(
+            200,
+            text=payload_2,
+            headers={"content-type": "application/json"},
+            request=request,
+        )
+
+    fetcher_2 = SafeFetcher(
+        transport=httpx.MockTransport(_transport_second),
+        resolver=lambda _h, _p: ["93.184.216.34"],
+        max_retries=0,
+    )
+    with session_scope(test_settings) as db:
+        run_source_ingestion(db, source_id=src_id, fetcher=fetcher_2, settings=test_settings)
+        rep_opp = db.scalar(
+            select(Opportunity).where(
+                Opportunity.primary_source_id == src_id,
+                Opportunity.id != ingested_id,
+            )
+        )
+        assert rep_opp is not None
+        created["opp_ids"].append(rep_opp.id)
+
+        expired_opp = db.get(Opportunity, ingested_id)
+        expired_audit = db.scalar(
+            select(OpportunityAudit).where(OpportunityAudit.opportunity_id == ingested_id)
+        )
+        assert expired_opp is not None and expired_opp.verification_status == "expired"
+        assert expired_audit is not None
+        assert expired_audit.audit_status == "expired_or_closed"
+        assert expired_audit.recommended_action == "mark_expired"
+        assert expired_audit.link_status == "broken"
+
+    # 3. Manual admin create_opportunity immediately creates an OpportunityAudit row
+    with session_scope(test_settings) as db:
+        intern_cat_id = db.scalar(select(Category.id).where(Category.slug == "internships"))
+        assert intern_cat_id is not None
+
+    create_res = client.post(
+        "/v1/admin/opportunities",
+        json={
+            "category_id": str(intern_cat_id),
+            "title": "P9 Manual Created Role",
+            "organization": "Manual Org",
+            "description": "Participants must pay a registration fee of ₹ 400. Valid manual role.",
+            "location": "Bengaluru",
+            "compensation_text": "₹ 400",
+            "deadline_at": future_iso,
+            "application_url": f"https://unstop.com/internships/p9-manual-{slug}",
+            "source_url": f"https://unstop.com/internships/p9-manual-{slug}",
+        },
+        headers={"Authorization": "Bearer admin-tok"},
+    )
+    assert create_res.status_code == 201
+    manual_id = UUID(create_res.json()["id"])
+    created["opp_ids"].append(manual_id)
+
+    audit_detail_res = client.get(
+        f"/v1/admin/audit/opportunities/{manual_id}",
+        headers={"Authorization": "Bearer admin-tok"},
+    )
+    assert audit_detail_res.status_code == 200
+    assert any(
+        p["field"] == "compensation_text" for p in audit_detail_res.json()["correction_proposals"]
+    )
+
+    # Dismiss 'compensation_text' proposal and run audit recomputation TWICE -> idempotent
+    dismiss_res = client.post(
+        f"/v1/admin/audit/opportunities/{manual_id}/apply-corrections",
+        json={
+            "version": create_res.json()["version"],
+            "decisions": [
+                {
+                    "field": "compensation_text",
+                    "decision": "reject",
+                    "reason": "Keep disclosed text",
+                }
+            ],
+            "approve_after": False,
+        },
+        headers={"Authorization": "Bearer admin-tok"},
+    )
+    assert dismiss_res.status_code == 200
+    assert "compensation_text" in (
+        dismiss_res.json()["evidence"].get("dismissed_corrections") or []
+    )
+
+    recompute_1 = client.post(
+        "/v1/admin/audit/run",
+        json={"check_live_urls": False},
+        headers={"Authorization": "Bearer admin-tok"},
+    )
+    recompute_2 = client.post(
+        "/v1/admin/audit/run",
+        json={"check_live_urls": False},
+        headers={"Authorization": "Bearer admin-tok"},
+    )
+    assert recompute_1.status_code == 200 and recompute_2.status_code == 200
+    assert recompute_1.json()["total_audited"] == recompute_2.json()["total_audited"]
+
+    after_recompute = client.get(
+        f"/v1/admin/audit/opportunities/{manual_id}",
+        headers={"Authorization": "Bearer admin-tok"},
+    )
+    assert after_recompute.status_code == 200
+    assert not any(
+        p["field"] == "compensation_text" for p in after_recompute.json()["correction_proposals"]
+    )
+    assert "compensation_text" in (
+        after_recompute.json()["evidence"].get("dismissed_corrections") or []
+    )
+
+    # Student cannot access audit endpoints or pending listings
+    assert (
+        client.get(
+            f"/v1/admin/audit/opportunities/{manual_id}",
+            headers={"Authorization": "Bearer student-tok"},
+        ).status_code
+        == 403
+    )
+    assert client.get(f"/v1/opportunities/{manual_id}").status_code == 404
+
+    # Manual rejection stays preserved across audit recomputation
+    rej_res = client.post(
+        f"/v1/admin/opportunities/{manual_id}/reject",
+        json={"version": after_recompute.json()["opportunity"]["version"], "reason": "Not needed"},
+        headers={"Authorization": "Bearer admin-tok"},
+    )
+    assert rej_res.status_code == 200
+    assert (
+        client.post(
+            "/v1/admin/audit/run",
+            json={"check_live_urls": False},
+            headers={"Authorization": "Bearer admin-tok"},
+        ).status_code
+        == 200
+    )
+    rejected_audit = client.get(
+        f"/v1/admin/audit/opportunities/{manual_id}",
+        headers={"Authorization": "Bearer admin-tok"},
+    ).json()
+    assert rejected_audit["audit_status"] == "reject_recommended"
+    assert rejected_audit["recommended_action"] == "reject"
+
+    with session_scope(test_settings) as db:
+        db.execute(
+            delete(OpportunityAudit).where(OpportunityAudit.opportunity_id.in_(created["opp_ids"]))
+        )
+
+
+def test_phase9_publication_safeguards_complete_blocker_matrix(
+    test_settings: Settings,
+    audit_env: tuple[TestClient, _StubTokenVerifier, dict[str, list[UUID]]],
+) -> None:
+    """Verify evaluate_publication_blockers and backend /approve block every unsafe state."""
+    from app.modules.opportunities.safeguards import (
+        evaluate_publication_blockers,
+        evaluate_publication_warnings,
+    )
+
+    client, _verifier, created = audit_env
+    now = datetime.now(timezone.utc)
+    future_dt = now + timedelta(days=10)
+    past_dt = now - timedelta(days=2)
+
+    with session_scope(test_settings) as db:
+        cat_id = db.scalar(select(Category.id).where(Category.slug == "internships"))
+        assert cat_id is not None
+
+        def _spawn_opp(**overrides: object) -> Opportunity:
+            slug = uuid4().hex[:8]
+            opp = Opportunity(
+                category_id=cat_id,
+                title=str(overrides.get("title", f"P9 Blocker Test {slug}")),
+                organization=str(overrides.get("organization", "Safe Blocker Org")),
+                organization_normalized="safe blocker org",
+                description="Valid description",
+                eligibility=dict(overrides.get("eligibility", {})),  # type: ignore[arg-type]
+                eligibility_text=overrides.get("eligibility_text"),  # type: ignore[arg-type]
+                opens_at=overrides.get("opens_at"),  # type: ignore[arg-type]
+                deadline_at=overrides.get("deadline_at", future_dt),  # type: ignore[arg-type]
+                application_url=str(
+                    overrides.get("application_url", f"https://example.org/p9-{slug}")
+                ),
+                source_url=f"https://example.org/p9-src-{slug}",
+                canonical_url=f"https://example.org/p9-{slug}",
+                link_status=str(overrides.get("link_status", "unchecked")),
+                verification_status="pending_verification",
+                version=1,
+            )
+            db.add(opp)
+            db.flush()
+            created["opp_ids"].append(opp.id)
+            return opp
+
+        def _attach_audit(opp: Opportunity, **overrides: object) -> OpportunityAudit:
+            audit = OpportunityAudit(
+                opportunity_id=opp.id,
+                audit_status=str(overrides.get("audit_status", "ready_for_approval")),
+                source_trust="medium",
+                source_classification="established_aggregator",
+                source_trust_reason="Test",
+                opportunity_status=str(overrides.get("opportunity_status", "open")),
+                link_status=str(overrides.get("link_status", "verified_platform")),
+                category_assessment=str(overrides.get("category_assessment", "accurate")),
+                audience_relevance="all_students",
+                geographic_accuracy="accurate",
+                eligibility_quality="not_available",
+                deadline_quality=str(overrides.get("deadline_quality", "verified_exact")),
+                duplicate_status=str(overrides.get("duplicate_status", "unique")),
+                risk_level=str(overrides.get("risk_level", "low")),
+                risk_indicators=[],
+                quality_score=80,
+                score_band="admin_review_recommended",
+                score_breakdown={},
+                recommended_action="approve",
+                evidence={},
+                warnings=[],
+                correction_proposals=[],
+            )
+            db.add(audit)
+            db.flush()
+            return audit
+
+        # Pure blocker coverage checks
+        opp_blank_title = _spawn_opp(title="   ")
+        assert evaluate_publication_blockers(opp_blank_title, None, now=now)
+
+        opp_blank_org = _spawn_opp(organization="   ")
+        assert evaluate_publication_blockers(opp_blank_org, None, now=now)
+
+        opp_bad_url = Opportunity(
+            category_id=cat_id,
+            title="Bad URL Role",
+            organization="Safe Blocker Org",
+            organization_normalized="safe blocker org",
+            application_url="ftp://invalid.example.org/job",
+            source_url="https://example.org/p9-src-badurl",
+            canonical_url="https://example.org/p9-badurl",
+            deadline_at=future_dt,
+            verification_status="pending_verification",
+            version=1,
+        )
+        assert evaluate_publication_blockers(opp_bad_url, None, now=now)
+        assert (
+            client.post(
+                "/v1/admin/opportunities",
+                json={
+                    "category_id": str(cat_id),
+                    "title": "Bad URL API",
+                    "organization": "Safe Blocker Org",
+                    "application_url": "ftp://invalid.example.org/job",
+                },
+                headers={"Authorization": "Bearer admin-tok"},
+            ).status_code
+            == 422
+        )
+
+        opp_past_dl = _spawn_opp(deadline_at=past_dt)
+        opp_contradict_sched = Opportunity(
+            category_id=cat_id,
+            title="Contradict Schedule",
+            organization="Safe Blocker Org",
+            organization_normalized="safe blocker org",
+            opens_at=future_dt + timedelta(days=5),
+            deadline_at=future_dt,
+            application_url="https://example.org/p9-contradict",
+            source_url="https://example.org/p9-src-contradict",
+            canonical_url="https://example.org/p9-contradict",
+            verification_status="pending_verification",
+            version=1,
+        )
+        assert evaluate_publication_blockers(opp_contradict_sched, None, now=now)
+        assert (
+            client.post(
+                "/v1/admin/opportunities",
+                json={
+                    "category_id": str(cat_id),
+                    "title": "Contradict Schedule API",
+                    "organization": "Safe Blocker Org",
+                    "opens_at": (future_dt + timedelta(days=5)).isoformat(),
+                    "deadline_at": future_dt.isoformat(),
+                    "application_url": "https://example.org/p9-contradict-api",
+                },
+                headers={"Authorization": "Bearer admin-tok"},
+            ).status_code
+            == 422
+        )
+
+        opp_dup_cand = _spawn_opp()
+        _attach_audit(
+            opp_dup_cand, audit_status="duplicate_candidate", duplicate_status="true_duplicate"
+        )
+
+        opp_generic_redir = _spawn_opp()
+        _attach_audit(opp_generic_redir, opportunity_status="potentially_withdrawn")
+
+        opp_cat_mismatch = _spawn_opp()
+        _attach_audit(opp_cat_mismatch, category_assessment="mismatch")
+
+        opp_bad_deadline = _spawn_opp()
+        _attach_audit(opp_bad_deadline, deadline_quality="incorrect")
+
+        opp_high_risk = _spawn_opp()
+        _attach_audit(opp_high_risk, risk_level="high", audit_status="hold")
+
+        opp_reject_rec = _spawn_opp()
+        _attach_audit(opp_reject_rec, audit_status="reject_recommended")
+
+        opp_unknown_elig = _spawn_opp(eligibility={}, eligibility_text=None)
+        unknown_audit = _attach_audit(opp_unknown_elig)
+        assert evaluate_publication_blockers(opp_unknown_elig, unknown_audit, now=now) == []
+        assert any(
+            "Eligibility information is unavailable" in w
+            for w in evaluate_publication_warnings(opp_unknown_elig, unknown_audit)
+        )
+
+        blocker_ids = [
+            opp_past_dl.id,
+            opp_dup_cand.id,
+            opp_generic_redir.id,
+            opp_cat_mismatch.id,
+            opp_bad_deadline.id,
+            opp_high_risk.id,
+            opp_reject_rec.id,
+        ]
+        unknown_id = opp_unknown_elig.id
+
+    # Verify HTTP API enforces blockers server-side (HTTP 422) and allows unknown eligibility
+    for oid in blocker_ids:
+        res = client.post(
+            f"/v1/admin/opportunities/{oid}/approve",
+            json={"version": 1, "note": "Should be blocked"},
+            headers={"Authorization": "Bearer admin-tok"},
+        )
+        assert res.status_code == 422, f"Expected 422 for blocked opp {oid}, got {res.status_code}"
+
+    ok_res = client.post(
+        f"/v1/admin/opportunities/{unknown_id}/approve",
+        json={"version": 1, "note": "Approved with unknown eligibility notice"},
+        headers={"Authorization": "Bearer admin-tok"},
+    )
+    assert ok_res.status_code == 200
+    assert ok_res.json()["verification_status"] == "verified"
+
+    with session_scope(test_settings) as db:
+        db.execute(
+            delete(OpportunityAudit).where(OpportunityAudit.opportunity_id.in_(created["opp_ids"]))
+        )

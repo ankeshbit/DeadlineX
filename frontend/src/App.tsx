@@ -18,6 +18,7 @@ import { AdminReportsPage } from "@/pages/AdminReportsPage";
 import { AdminSourcesPage } from "@/pages/AdminSourcesPage";
 import { AppHomePage } from "@/pages/AppHomePage";
 import { ApplicationDetailPage } from "@/pages/ApplicationDetailPage";
+import { AuthActionPage } from "@/pages/AuthActionPage";
 import { CalendarPage } from "@/pages/CalendarPage";
 import { ForgotPasswordPage } from "@/pages/ForgotPasswordPage";
 import { LandingPage } from "@/pages/LandingPage";
@@ -71,6 +72,8 @@ export function AppRoutes() {
 
       <Route path="/forgot-password" element={<ForgotPasswordPage />} />
       <Route path="/reset-password" element={<ResetPasswordPage />} />
+      <Route path="/auth/action" element={<AuthActionPage />} />
+      <Route path="/__/auth/action" element={<AuthActionPage />} />
 
       <Route element={<RequireAuth />}>
         <Route path="/onboarding" element={<OnboardingPage />} />

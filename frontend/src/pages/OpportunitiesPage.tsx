@@ -156,6 +156,15 @@ export function OpportunitiesPage() {
   }, [feedQuery.data]);
 
   const allItems = [...(feedQuery.data?.items ?? []), ...extraItems];
+  const hasActiveFilters = Boolean(
+    appliedQuery ||
+      appliedLocation ||
+      selectedCategory ||
+      selectedGeoScope ||
+      selectedWorkMode ||
+      selectedSkill ||
+      (isAuthenticated && (selectedEligibility.length > 0 || minScore)),
+  );
   const hasStaleMatches = isAuthenticated && allItems.some((opp) => opp.match?.is_stale);
   const hasUncomputedMatches =
     isAuthenticated &&
@@ -480,15 +489,32 @@ export function OpportunitiesPage() {
             onRetry={() => void feedQuery.refetch()}
           />
         ) : allItems.length === 0 ? (
-          <EmptyState
-            title="No matching opportunities"
-            description="No verified active opportunities match your current search or filters."
-            action={
-              <Button variant="outline" size="sm" onClick={clearFilters}>
-                Clear filters
-              </Button>
-            }
-          />
+          hasActiveFilters ? (
+            <EmptyState
+              title="No matching opportunities"
+              description="No verified active opportunities match your current search or filters."
+              action={
+                <Button variant="outline" size="sm" onClick={clearFilters}>
+                  Clear filters
+                </Button>
+              }
+            />
+          ) : (
+            <EmptyState
+              title="No verified opportunities published yet"
+              description="DeadlineX displays listings only after administrators verify their official details and deadlines. Check back soon or review your profile preferences."
+              action={
+                <div className="flex flex-wrap justify-center gap-2">
+                  <Button asChild variant="outline" size="sm">
+                    <Link to="/profile">Review profile</Link>
+                  </Button>
+                  <Button variant="secondary" size="sm" onClick={() => void feedQuery.refetch()}>
+                    Check again
+                  </Button>
+                </div>
+              }
+            />
+          )
         ) : (
           <div className="space-y-3">
             {allItems.map((opp) => {

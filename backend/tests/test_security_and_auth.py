@@ -631,3 +631,130 @@ def test_firebase_auth_emulator_end_to_end_sync_and_revocation(
                 f"Expected 401 on {method.upper()} {path}, got {resp.status_code}"
             )
             assert resp.json()["error"]["code"] == "invalid_token"
+
+
+def test_firebase_auth_emulator_verification_and_password_reset(
+    test_settings: Settings,
+    cleanup_uids: list[str],
+) -> None:
+    emulator_host = test_settings.firebase_auth_emulator_host or "localhost:9099"
+    os.environ["FIREBASE_AUTH_EMULATOR_HOST"] = emulator_host
+
+    try:
+        urllib.request.urlopen(f"http://{emulator_host}/", timeout=2).read()
+    except Exception:
+        pytest.skip(f"Firebase Auth Emulator not reachable at {emulator_host}")
+
+    def _emulator_post(endpoint: str, payload: dict[str, object]) -> dict[str, object]:
+        req = urllib.request.Request(
+            f"http://{emulator_host}/identitytoolkit.googleapis.com/v1/{endpoint}?key=demo-api-key",
+            data=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+        )
+        raw = json.loads(urllib.request.urlopen(req, timeout=5).read())
+        assert isinstance(raw, dict)
+        return {str(k): v for k, v in raw.items()}
+
+    email = f"emu-flow-{uuid4().hex[:8]}@example.edu.in"
+    old_password = "StrongPassword123!"
+    new_password = "RotatedPassword456!"
+
+    signup_resp = _emulator_post(
+        "accounts:signUp",
+        {
+            "email": email,
+            "password": old_password,
+            "displayName": "Lifecycle Tester",
+            "returnSecureToken": True,
+        },
+    )
+    unverified_token = str(signup_resp["idToken"])
+    uid = str(signup_resp["localId"])
+    cleanup_uids.append(uid)
+
+    app = create_app(test_settings)
+
+    @app.get("/_test/emu-verified")
+    def emu_verified(user: Annotated[User, Depends(require_verified)]) -> dict[str, str]:
+        return {"id": str(user.id)}
+
+    with TestClient(app) as client:
+        assert (
+            client.post(
+                "/v1/auth/sync", headers={"Authorization": f"Bearer {unverified_token}"}
+            ).status_code
+            == 200
+        )
+        # Unverified user must be blocked from verified-only actions
+        r_unverified = client.get(
+            "/_test/emu-verified",
+            headers={"Authorization": f"Bearer {unverified_token}"},
+        )
+        assert r_unverified.status_code == 403
+        assert r_unverified.json()["error"]["code"] == "email_not_verified"
+
+        # Trigger verification code in Emulator and apply it via public OOB confirm endpoint
+        _emulator_post(
+            "accounts:sendOobCode", {"requestType": "VERIFY_EMAIL", "idToken": unverified_token}
+        )
+        oob_body = json.loads(
+            urllib.request.urlopen(
+                f"http://{emulator_host}/emulator/v1/projects/{test_settings.firebase_project_id}/oobCodes",
+                timeout=5,
+            ).read()
+        )
+        verify_codes = [
+            item["oobCode"]
+            for item in oob_body.get("oobCodes", [])
+            if item.get("email") == email and item.get("requestType") == "VERIFY_EMAIL"
+        ]
+        assert verify_codes
+        _emulator_post("accounts:update", {"oobCode": verify_codes[-1]})
+
+        verified_login = _emulator_post(
+            "accounts:signInWithPassword",
+            {"email": email, "password": old_password, "returnSecureToken": True},
+        )
+        verified_token = str(verified_login["idToken"])
+        sync_verified = client.post(
+            "/v1/auth/sync", headers={"Authorization": f"Bearer {verified_token}"}
+        )
+        assert sync_verified.status_code == 200
+        assert sync_verified.json()["email_verified"] is True
+        assert (
+            client.get(
+                "/_test/emu-verified", headers={"Authorization": f"Bearer {verified_token}"}
+            ).status_code
+            == 200
+        )
+
+        # Trigger password reset, complete it via OOB code, and verify old password is rejected
+        _emulator_post("accounts:sendOobCode", {"requestType": "PASSWORD_RESET", "email": email})
+        oob_body_2 = json.loads(
+            urllib.request.urlopen(
+                f"http://{emulator_host}/emulator/v1/projects/{test_settings.firebase_project_id}/oobCodes",
+                timeout=5,
+            ).read()
+        )
+        reset_codes = [
+            item["oobCode"]
+            for item in oob_body_2.get("oobCodes", [])
+            if item.get("email") == email and item.get("requestType") == "PASSWORD_RESET"
+        ]
+        assert reset_codes
+        _emulator_post(
+            "accounts:resetPassword", {"oobCode": reset_codes[-1], "newPassword": new_password}
+        )
+
+        new_login = _emulator_post(
+            "accounts:signInWithPassword",
+            {"email": email, "password": new_password, "returnSecureToken": True},
+        )
+        assert "idToken" in new_login
+
+        with pytest.raises(urllib.error.HTTPError) as exc_info:
+            _emulator_post(
+                "accounts:signInWithPassword",
+                {"email": email, "password": old_password, "returnSecureToken": True},
+            )
+        assert exc_info.value.code == 400

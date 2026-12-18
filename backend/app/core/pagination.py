@@ -17,17 +17,30 @@ def encode_cursor(payload: dict[str, Any], secret: str) -> str:
     return f"{encoded}.{sig}"
 
 
+MAX_CURSOR_LENGTH = 2048
+
+
 def decode_cursor(cursor: str, secret: str) -> dict[str, Any]:
     """Verify and decode a signed cursor, raising BadRequestError if invalid or tampered."""
+    if (
+        not isinstance(cursor, str)
+        or not cursor
+        or len(cursor) > MAX_CURSOR_LENGTH
+        or not cursor.isascii()
+    ):
+        raise BadRequestError("Malformed pagination cursor", code="bad_request")
+
     parts = cursor.split(".", 1)
     if len(parts) != 2 or not parts[0] or not parts[1]:
         raise BadRequestError("Malformed pagination cursor", code="bad_request")
 
     encoded, provided_sig = parts
-    expected_sig = hmac.new(
-        secret.encode("utf-8"), encoded.encode("ascii"), hashlib.sha256
-    ).hexdigest()
-    if not hmac.compare_digest(provided_sig, expected_sig):
+    expected_sig_bytes = (
+        hmac.new(secret.encode("utf-8"), encoded.encode("ascii"), hashlib.sha256)
+        .hexdigest()
+        .encode("ascii")
+    )
+    if not hmac.compare_digest(provided_sig.encode("ascii"), expected_sig_bytes):
         raise BadRequestError("Invalid pagination cursor signature", code="bad_request")
 
     padding = "=" * (-len(encoded) % 4)

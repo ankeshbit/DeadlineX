@@ -270,6 +270,41 @@ class _SSRFPinnedNetworkBackend(httpcore.SyncBackend):
         raise last_exc
 
 
+class _SSRFPinnedHTTPTransport(httpx.HTTPTransport):
+    """HTTPTransport bound at construction to an SSRF-pinned httpcore ConnectionPool."""
+
+    def __init__(
+        self,
+        *,
+        allowed_domains: list[str] | None = None,
+        resolver: DnsResolverFn | None = None,
+    ) -> None:
+        super().__init__(trust_env=False)
+        default_pool = getattr(self, "_pool", None)
+        ssl_context = getattr(default_pool, "_ssl_context", None)
+        max_connections = getattr(default_pool, "_max_connections", 100)
+        max_keepalive_connections = getattr(default_pool, "_max_keepalive_connections", 20)
+        keepalive_expiry = getattr(default_pool, "_keepalive_expiry", 5.0)
+        if default_pool is not None:
+            default_pool.close()
+
+        pinned_backend = _SSRFPinnedNetworkBackend(
+            allowed_domains=allowed_domains,
+            resolver=resolver,
+        )
+        self._pool = httpcore.ConnectionPool(
+            ssl_context=ssl_context,
+            max_connections=max_connections,
+            max_keepalive_connections=max_keepalive_connections,
+            keepalive_expiry=keepalive_expiry,
+            network_backend=pinned_backend,
+        )
+        if not isinstance(getattr(self._pool, "_network_backend", None), _SSRFPinnedNetworkBackend):
+            raise RuntimeError(
+                "Failed to install _SSRFPinnedNetworkBackend on httpcore ConnectionPool"
+            )
+
+
 @dataclass(frozen=True, slots=True)
 class FetchResult:
     """Validated HTTP response payload returned by SafeFetcher."""
@@ -327,12 +362,14 @@ class SafeFetcher:
         )
         transport = self.transport
         if transport is None:
-            transport = httpx.HTTPTransport(trust_env=False)
+            transport = _SSRFPinnedHTTPTransport(
+                allowed_domains=self.allowed_domains,
+                resolver=self.resolver,
+            )
             pool = getattr(transport, "_pool", None)
-            if pool is not None and hasattr(pool, "_network_backend"):
-                pool._network_backend = _SSRFPinnedNetworkBackend(
-                    allowed_domains=self.allowed_domains,
-                    resolver=self.resolver,
+            if not isinstance(getattr(pool, "_network_backend", None), _SSRFPinnedNetworkBackend):
+                raise RuntimeError(
+                    "SafeFetcher real transport failed to install _SSRFPinnedNetworkBackend"
                 )
         return httpx.Client(
             timeout=timeout,
@@ -348,6 +385,7 @@ class SafeFetcher:
         url: str,
         *,
         extra_headers: dict[str, str] | None = None,
+        respect_robots: bool = False,
     ) -> FetchResult:
         current_url = url
         visited: set[str] = set()
@@ -361,6 +399,9 @@ class SafeFetcher:
             if validated_url in visited:
                 raise SSRFBlockedError("Redirect loop detected", retryable=False)
             visited.add(validated_url)
+
+            if respect_robots and not self.check_robots_allowed(validated_url):
+                raise FetchRobotsBlockedError(f"Fetch disallowed by robots.txt for {validated_url}")
 
             req_headers = {"User-Agent": self.user_agent}
             if extra_headers and hop == 0:
@@ -470,18 +511,29 @@ class SafeFetcher:
         parser_obj: RobotFileParser | None = None
         try:
             with self._build_client() as client:
-                robots_res = self._single_get_with_redirects(client, robots_url)
-            if robots_res.status_code < 400 and robots_res.body_text:
+                robots_res = self._single_get_with_redirects(
+                    client,
+                    robots_url,
+                    respect_robots=False,
+                )
+            if robots_res.status_code < 400 and robots_res.body_text.strip():
                 rp = RobotFileParser()
-                rp.parse(robots_res.body_text.splitlines())
-                parser_obj = rp
+                try:
+                    rp.parse(robots_res.body_text.splitlines())
+                    parser_obj = rp
+                except Exception:
+                    # Unparseable-but-200 robots.txt defaults to allow-all and caches safely.
+                    parser_obj = None
         except SSRFBlockedError:
             raise
         except IngestionFetchError as exc:
-            if exc.http_status in {401, 403}:
-                return False
-            # 404 or transient robots.txt absence does not fail closed beyond SSRF checks
-            parser_obj = None
+            if exc.http_status in {404, 410}:
+                self._robots_cache[origin] = (now, None)
+                return True
+            # 401/403 and transient 5xx/429/timeout failures fail closed without allow-all caching.
+            return False
+        except httpx.HTTPError:
+            return False
 
         self._robots_cache[origin] = (now, parser_obj)
         return True if parser_obj is None else parser_obj.can_fetch(self.user_agent, validated_url)
@@ -495,9 +547,6 @@ class SafeFetcher:
         last_modified: str | None = None,
     ) -> FetchResult:
         """Fetch URL safely with SSRF checks, optional robots.txt enforcement, and retries."""
-        if respect_robots and not self.check_robots_allowed(url):
-            raise FetchRobotsBlockedError(f"Fetch disallowed by robots.txt for {url}")
-
         extra_headers: dict[str, str] = {}
         if etag:
             extra_headers["If-None-Match"] = etag
@@ -512,6 +561,7 @@ class SafeFetcher:
                         client,
                         url,
                         extra_headers=extra_headers or None,
+                        respect_robots=respect_robots,
                     )
                     return FetchResult(
                         final_url=result.final_url,

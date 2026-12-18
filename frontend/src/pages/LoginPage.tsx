@@ -107,7 +107,11 @@ export function LoginPage() {
           </FormField>
 
           <div className="flex items-center justify-end">
-            <Link to="/forgot-password" className="text-xs font-medium text-primary hover:underline">
+            <Link
+              to="/forgot-password"
+              onClick={clearAuthError}
+              className="text-xs font-medium text-primary hover:underline"
+            >
               Forgot password?
             </Link>
           </div>

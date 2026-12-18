@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Flag, ShieldAlert, X } from "lucide-react";
 
 import { Alert } from "@/components/ui/alert";
@@ -44,6 +44,21 @@ export function ReportOpportunityDialog({
   const [step, setStep] = useState<"form" | "confirm" | "success">("form");
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    if (!open) {
+      return;
+    }
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !submitting) {
+        setStep("form");
+        setErrorMsg(null);
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [open, submitting, onClose]);
 
   if (!open) {
     return null;

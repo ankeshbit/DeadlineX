@@ -538,3 +538,27 @@ def test_worker_stale_recovery_helper_directly(test_settings: Settings) -> None:
     with session_scope(test_settings) as session:
         res = recover_stale_worker_state(session, settings=test_settings, now=now)
         assert set(res.keys()) == {"recovered_notifications", "recovered_runs"}
+
+
+def test_worker_does_not_retry_non_connection_os_error() -> None:
+    from app.workers.tasks import _TRANSIENT_EXCEPTIONS, _execute_observed_task
+
+    assert OSError not in _TRANSIENT_EXCEPTIONS
+    assert ConnectionError in _TRANSIENT_EXCEPTIONS
+    assert TimeoutError in _TRANSIENT_EXCEPTIONS
+
+    class _DummyTask:
+        max_retries = 3
+
+        class request:  # noqa: N801
+            id = "dummy-task-id"
+            retries = 0
+
+        def retry(self, **_kwargs: object) -> BaseException:
+            raise AssertionError("Permanent OSError must not schedule a Celery retry")
+
+    def _raise_disk_err() -> dict[str, object]:
+        raise FileNotFoundError("missing config file")
+
+    with pytest.raises(FileNotFoundError, match="missing config file"):
+        _execute_observed_task(_DummyTask(), task_name="dummy.op", fn=_raise_disk_err)  # type: ignore[arg-type]

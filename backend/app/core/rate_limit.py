@@ -37,6 +37,7 @@ _REDIS_CLIENTS: dict[str, Redis] = {}
 _LOCAL_LOCK = Lock()
 _MAX_LOCAL_COUNTERS = 10_000
 _LOCAL_COUNTERS: dict[str, tuple[int, float]] = {}
+_PROXY_WARNING_EMITTED = False
 
 
 def _get_redis_client(redis_url: str) -> Redis:
@@ -107,10 +108,30 @@ def _enforce_local_limit(
             )
 
 
+def warn_unconfigured_proxy_if_detected(request: Request, settings: Settings) -> None:
+    """Warn once per process when forwarded proxy headers arrive without FORWARDED_ALLOW_IPS."""
+    global _PROXY_WARNING_EMITTED
+    if (
+        _PROXY_WARNING_EMITTED
+        or settings.app_env not in ("staging", "production")
+        or bool(settings.forwarded_allow_ips)
+    ):
+        return
+    if "x-forwarded-for" in request.headers or "forwarded" in request.headers:
+        _PROXY_WARNING_EMITTED = True
+        logger.warning(
+            "Proxy headers received in %s while FORWARDED_ALLOW_IPS is unset; client IP "
+            "rate limiting will fall back to immediate peer IP until configured.",
+            settings.app_env,
+        )
+
+
 def reset_local_rate_limits() -> None:
     """Clear fallback in-memory rate-limit counters (intended for tests)."""
+    global _PROXY_WARNING_EMITTED
     with _LOCAL_LOCK:
         _LOCAL_COUNTERS.clear()
+        _PROXY_WARNING_EMITTED = False
 
 
 def enforce_rate_limit(

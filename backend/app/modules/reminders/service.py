@@ -418,6 +418,9 @@ def expire_due_opportunities(
                 )
             )
     if expired_opps:
+        from app.modules.audit.service import refresh_opportunities_audit_in_tx
+
+        refresh_opportunities_audit_in_tx(db, opportunity_ids=[opp.id for opp in expired_opps])
         db.commit()
     return len(expired_opps)
 

@@ -5,12 +5,16 @@ from __future__ import annotations
 import json
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
-from uuid import uuid4
+from unittest.mock import patch
+from uuid import UUID, uuid4
 
+import httpcore
 import httpx
 import pytest
+from redis import Redis
 from sqlalchemy.orm import Session
 
+from app.core.config import Settings
 from app.core.time import utcnow
 from app.db.seed import seed_catalog
 from app.ingestion.confidence import score_extracted_candidate
@@ -23,6 +27,8 @@ from app.ingestion.fetcher import (
     FetchTimeoutError,
     SafeFetcher,
     SSRFBlockedError,
+    _SSRFPinnedHTTPTransport,
+    _SSRFPinnedNetworkBackend,
     validate_public_http_url,
 )
 from app.ingestion.normalizer import (
@@ -31,6 +37,7 @@ from app.ingestion.normalizer import (
     normalize_organization,
     sanitize_source_config,
 )
+from app.ingestion.pipeline import _acquire_source_run_lock, _source_lock_ttl_seconds
 from app.ingestion.validator import validate_candidate
 from app.modules.catalog.models import Category
 from app.modules.opportunities.models import Opportunity
@@ -426,3 +433,144 @@ def test_deduplication_exact_and_fuzzy_without_false_positives(db_session: Sessi
     assert non_dup.exact_opportunity_id is None
     assert non_dup.candidate_opportunity_id is None
     assert non_dup.match_type == "none"
+
+
+def test_robots_503_not_cached_as_allow_all_and_redirect_hops_checked() -> None:
+    # 1. MockTransport returning 503 then 200 "Disallow: /" -> second check must be False
+    calls = {"robots": 0}
+
+    def robots_503_then_disallow(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/robots.txt":
+            calls["robots"] += 1
+            if calls["robots"] == 1:
+                return httpx.Response(503, text="unavailable")
+            return httpx.Response(200, text="User-agent: *\nDisallow: /\n")
+        return httpx.Response(200, text="ok")
+
+    fetcher = SafeFetcher(
+        resolver=_public_dns,
+        transport=httpx.MockTransport(robots_503_then_disallow),
+        sleep_fn=lambda _s: None,
+    )
+    assert fetcher.check_robots_allowed("https://example.org/a") is False
+    assert fetcher.check_robots_allowed("https://example.org/b") is False
+    assert calls["robots"] == 2
+
+    # 2. Timeout fails closed without caching, then 404 or 200 Allow recovers
+    timeout_calls = {"robots": 0}
+
+    def robots_timeout_then_allow(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/robots.txt":
+            timeout_calls["robots"] += 1
+            if timeout_calls["robots"] == 1:
+                raise httpx.ReadTimeout("robots timeout")
+            return httpx.Response(200, text="User-agent: *\nAllow: /\n")
+        return httpx.Response(200, text="ok")
+
+    fetcher_to = SafeFetcher(
+        resolver=_public_dns,
+        transport=httpx.MockTransport(robots_timeout_then_allow),
+        sleep_fn=lambda _s: None,
+    )
+    assert fetcher_to.check_robots_allowed("https://example.org/a") is False
+    assert fetcher_to.check_robots_allowed("https://example.org/b") is True
+
+    # 3. Redirect hop origin/path enforces robots.txt cleanly
+    hop_secret_fetched = {"hit": False}
+
+    def redirect_to_disallowed_origin(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "origin-a.example.org" and request.url.path == "/robots.txt":
+            return httpx.Response(404)
+        if request.url.host == "origin-a.example.org" and request.url.path == "/start":
+            return httpx.Response(
+                302, headers={"Location": "https://origin-b.example.org/secret/feed.xml"}
+            )
+        if request.url.host == "origin-b.example.org" and request.url.path == "/robots.txt":
+            return httpx.Response(200, text="User-agent: *\nDisallow: /secret/\n")
+        hop_secret_fetched["hit"] = True
+        return httpx.Response(200, text="should-not-fetch")
+
+    fetcher_redir = SafeFetcher(
+        resolver=_public_dns,
+        transport=httpx.MockTransport(redirect_to_disallowed_origin),
+        sleep_fn=lambda _s: None,
+    )
+    with pytest.raises(FetchRobotsBlockedError):
+        fetcher_redir.fetch("https://origin-a.example.org/start", respect_robots=True)
+    assert hop_secret_fetched["hit"] is False
+
+
+def test_real_safefetcher_installs_ssrf_backend_and_fails_closed_on_failure() -> None:
+    real_fetcher = SafeFetcher(
+        allowed_domains=["example.org"],
+        resolver=_public_dns,
+    )
+    with real_fetcher._build_client() as built_client:
+        assert isinstance(built_client._transport, _SSRFPinnedHTTPTransport)
+        assert isinstance(
+            built_client._transport._pool._network_backend,
+            _SSRFPinnedNetworkBackend,
+        )
+
+    # Simulate pool ignoring network_backend -> must fail closed with RuntimeError
+    class _UnpinnedPool(httpcore.ConnectionPool):
+        def __init__(self, *args: object, **kwargs: object) -> None:
+            kwargs.pop("network_backend", None)
+            super().__init__(*args, **kwargs)  # type: ignore[arg-type]
+
+    with patch("app.ingestion.fetcher.httpcore.ConnectionPool", _UnpinnedPool):
+        with pytest.raises(RuntimeError, match="_SSRFPinnedNetworkBackend"):
+            real_fetcher._build_client()
+
+
+def test_source_run_lock_uses_token_lua_release_and_settings_ttl(
+    test_settings: Settings,
+) -> None:
+    source_id = uuid4()
+    lock_key = f"ingestion:source_lock:{source_id}"
+    custom_settings = test_settings.model_copy(
+        update={
+            "celery_task_time_limit_seconds": 180,
+            "celery_task_soft_time_limit_seconds": 120,
+        }
+    )
+    expected_ttl = _source_lock_ttl_seconds(custom_settings)
+    assert expected_ttl == 300
+
+    redis_client = Redis.from_url(custom_settings.redis_url)
+    redis_client.delete(lock_key)
+    try:
+        cm1 = _acquire_source_run_lock(custom_settings, source_id)
+        lease1 = cm1.__enter__()
+        token1_raw = redis_client.get(lock_key)
+        assert token1_raw is not None
+        token1 = token1_raw.decode("utf-8") if isinstance(token1_raw, bytes) else str(token1_raw)
+        assert str(UUID(token1)) == token1
+
+        ttl = int(redis_client.ttl(lock_key))
+        assert 200 <= ttl <= expected_ttl
+
+        # Extend works while owned
+        assert lease1.extend(force=True) is True
+
+        # Simulate lock 1 expiring and acquirer 2 taking the lock
+        redis_client.delete(lock_key)
+        cm2 = _acquire_source_run_lock(custom_settings, source_id)
+        lease2 = cm2.__enter__()
+        token2_raw = redis_client.get(lock_key)
+        assert token2_raw is not None
+        token2 = token2_raw.decode("utf-8") if isinstance(token2_raw, bytes) else str(token2_raw)
+        assert token2 != token1
+
+        # Acquirer 1 exiting or calling extend MUST NOT touch acquirer 2's lock
+        assert lease1.extend(force=True) is False
+        cm1.__exit__(None, None, None)
+        assert redis_client.get(lock_key) == token2_raw
+        assert lease2.extend(force=True) is True
+
+        # Only acquirer 2's release frees lock 2
+        cm2.__exit__(None, None, None)
+        assert redis_client.get(lock_key) is None
+    finally:
+        redis_client.delete(lock_key)
+        redis_client.close()

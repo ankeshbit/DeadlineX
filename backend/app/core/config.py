@@ -1,10 +1,13 @@
 """Application settings loaded from environment variables."""
 
+import logging
 from functools import lru_cache
 from typing import Literal
 
 from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+logger = logging.getLogger(__name__)
 
 
 def normalize_psycopg_url(value: str) -> str:
@@ -46,6 +49,7 @@ class Settings(BaseSettings):
     redis_url: str = "redis://localhost:6379/0"
 
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
+    forwarded_allow_ips: str | None = None
 
     firebase_project_id: str = "deadlinex-local"
     firebase_auth_emulator_host: str | None = Field(default="localhost:9099")
@@ -117,11 +121,21 @@ class Settings(BaseSettings):
                 self.database_direct_url = self.database_url.replace("-pooler.", ".", 1)
         return self
 
+    @model_validator(mode="after")
+    def _validate_celery_time_limits(self) -> "Settings":
+        if self.celery_task_soft_time_limit_seconds >= self.celery_task_time_limit_seconds:
+            raise ValueError(
+                "CELERY_TASK_SOFT_TIME_LIMIT_SECONDS must be strictly less than "
+                "CELERY_TASK_TIME_LIMIT_SECONDS"
+            )
+        return self
+
     @field_validator(
         "firebase_auth_emulator_host",
         "firebase_service_account_base64",
         "celery_broker_url",
         "celery_result_backend",
+        "forwarded_allow_ips",
         mode="before",
     )
     @classmethod
@@ -194,6 +208,19 @@ def validate_runtime_settings(settings: Settings) -> None:
 
     if settings.app_env not in ("staging", "production"):
         return
+
+    if not settings.forwarded_allow_ips:
+        logger.warning(
+            "FORWARDED_ALLOW_IPS is unset in %s; if running behind a reverse proxy, set "
+            "FORWARDED_ALLOW_IPS to trusted proxy IPs/CIDRs (never '*') so client IPs and rate "
+            "limits are accurate.",
+            settings.app_env,
+        )
+    elif settings.forwarded_allow_ips.strip() == "*":
+        logger.warning(
+            "FORWARDED_ALLOW_IPS is set to '*' in %s; restrict it to trusted proxy IPs/CIDRs.",
+            settings.app_env,
+        )
 
     if not origins:
         raise ValueError("CORS_ORIGINS must declare at least one trusted origin in staging/prod")

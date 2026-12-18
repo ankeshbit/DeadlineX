@@ -20,6 +20,9 @@ export function ResetPasswordPage() {
   const initialCode = searchParams.get("oobCode") ?? "";
   const [oobCode, setOobCode] = useState(initialCode);
   const [verifiedEmail, setVerifiedEmail] = useState<string | null>(null);
+  const [codeStatus, setCodeStatus] = useState<"idle" | "checking" | "valid" | "invalid">(
+    initialCode ? "checking" : "idle",
+  );
   const [codeError, setCodeError] = useState<string | null>(null);
   const [completed, setCompleted] = useState(false);
 
@@ -34,20 +37,25 @@ export function ResetPasswordPage() {
 
   useEffect(() => {
     if (!initialCode) {
+      setCodeStatus("idle");
       return;
     }
     let active = true;
+    setCodeStatus("checking");
     firebaseAuthClient
       .verifyPasswordResetCode(initialCode)
       .then((email) => {
         if (active) {
           setVerifiedEmail(email);
           setCodeError(null);
+          setCodeStatus("valid");
         }
       })
       .catch((err: unknown) => {
         if (active) {
+          setVerifiedEmail(null);
           setCodeError(mapFirebaseError(err));
+          setCodeStatus("invalid");
         }
       });
     return () => {
@@ -91,6 +99,17 @@ export function ResetPasswordPage() {
               <Link to="/login">Continue to log in</Link>
             </Button>
           </div>
+        ) : codeStatus === "invalid" ? (
+          <div className="space-y-4">
+            <p className="text-sm text-muted-foreground">
+              This password reset link cannot be used. Request a fresh link to continue.
+            </p>
+            <Button asChild className="w-full">
+              <Link to="/forgot-password">Request a new reset link</Link>
+            </Button>
+          </div>
+        ) : codeStatus === "checking" ? (
+          <p className="text-sm text-muted-foreground">Checking reset link...</p>
         ) : (
           <form onSubmit={(e) => void handleSubmit(onSubmit)(e)} noValidate className="space-y-4">
             {!initialCode && (

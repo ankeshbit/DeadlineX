@@ -75,6 +75,7 @@ services:
       APP_ENV: ${APP_ENV:-local}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173}
+      FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-127.0.0.1,::1}
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-deadlinex}:${POSTGRES_PASSWORD:-deadlinex_dev_password}@postgres:5432/${POSTGRES_DB:-deadlinex}
       DATABASE_DIRECT_URL: postgresql+psycopg://${POSTGRES_USER:-deadlinex}:${POSTGRES_PASSWORD:-deadlinex_dev_password}@postgres:5432/${POSTGRES_DB:-deadlinex}
       REDIS_URL: redis://redis:6379/0

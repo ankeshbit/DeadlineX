@@ -20,6 +20,7 @@ export type AuthStatus = "loading" | "unauthenticated" | "authenticated";
 export interface AuthContextValue {
   status: AuthStatus;
   suppressRedirectState?: boolean;
+  clearRedirectSuppression?: () => void;
   api: DeadlineXApi;
   firebaseUser: AuthSessionUser | null;
   account: MeOut | null;
@@ -71,6 +72,7 @@ export function AuthProvider({
   const accountRef = useRef<MeOut | null>(null);
   const suppressListenerSyncRef = useRef<boolean>(false);
   const handlingUnauthorizedRef = useRef<boolean>(false);
+  const lastAutoVerifyCheckRef = useRef<number>(0);
 
   accountRef.current = account;
 
@@ -96,6 +98,7 @@ export function AuthProvider({
       return;
     }
     handlingUnauthorizedRef.current = true;
+    suppressListenerSyncRef.current = true;
     try {
       try {
         await authClient.signOut();
@@ -104,6 +107,7 @@ export function AuthProvider({
       }
       resetSession("Your session expired or was revoked. Please log in again.");
     } finally {
+      suppressListenerSyncRef.current = false;
       handlingUnauthorizedRef.current = false;
     }
   }, [authClient, resetSession]);
@@ -169,7 +173,30 @@ export function AuthProvider({
       if (lastSyncedUidRef.current === nextUser.uid && accountRef.current !== null) {
         return;
       }
-      void syncUserSession(nextUser).catch((err: unknown) => {
+      void (async () => {
+        let effectiveUser = nextUser;
+        if (!nextUser.emailVerified) {
+          try {
+            const reloaded = await authClient.reloadCurrentUser();
+            if (!active || suppressListenerSyncRef.current) {
+              return;
+            }
+            if (reloaded) {
+              effectiveUser = reloaded;
+              if (reloaded.emailVerified) {
+                await authClient.getIdToken(true);
+              }
+            }
+          } catch {
+            // Keep cached user when reload fails (for example, transient offline state).
+          }
+        }
+        if (!active || suppressListenerSyncRef.current) {
+          return;
+        }
+        setFirebaseUser(effectiveUser);
+        await syncUserSession(effectiveUser);
+      })().catch((err: unknown) => {
         if (!active) {
           return;
         }
@@ -185,13 +212,76 @@ export function AuthProvider({
     };
   }, [authClient, resetSession, syncUserSession]);
 
+  useEffect(() => {
+    if (status !== "authenticated" || !account || account.email_verified) {
+      return;
+    }
+    const maybeRefreshVerification = () => {
+      if (document.visibilityState === "hidden") {
+        return;
+      }
+      const now = Date.now();
+      if (now - lastAutoVerifyCheckRef.current < 5000) {
+        return;
+      }
+      lastAutoVerifyCheckRef.current = now;
+      void (async () => {
+        try {
+          const reloaded = await authClient.reloadCurrentUser();
+          if (reloaded?.emailVerified) {
+            await authClient.getIdToken(true);
+            await syncUserSession(reloaded, { force: true });
+          }
+        } catch {
+          // Best-effort passive refresh; user can also trigger manual refresh from the banner.
+        }
+      })();
+    };
+    window.addEventListener("focus", maybeRefreshVerification);
+    document.addEventListener("visibilitychange", maybeRefreshVerification);
+    return () => {
+      window.removeEventListener("focus", maybeRefreshVerification);
+      document.removeEventListener("visibilitychange", maybeRefreshVerification);
+    };
+  }, [account, authClient, status, syncUserSession]);
+
+  const syncAfterFirebaseAuth = useCallback(
+    async (
+      fbUser: AuthSessionUser,
+      options: { ageConfirmed?: boolean; refreshToken?: boolean } = {},
+    ): Promise<MeOut> => {
+      try {
+        if (options.refreshToken) {
+          await authClient.getIdToken(true);
+        }
+        return await syncUserSession(fbUser, {
+          force: true,
+          ageConfirmed: options.ageConfirmed,
+        });
+      } catch (syncErr) {
+        try {
+          await authClient.signOut();
+        } catch {
+          // Ignore secondary cleanup failure when tearing down an unsynced Firebase session.
+        }
+        inFlightSyncRef.current = null;
+        lastSyncedUidRef.current = null;
+        setFirebaseUser(null);
+        setAccount(null);
+        setStatus("unauthenticated");
+        throw syncErr;
+      }
+    },
+    [authClient, syncUserSession],
+  );
+
   const loginWithEmail = useCallback(
     async (email: string, password: string): Promise<MeOut> => {
       setAuthError(null);
       suppressListenerSyncRef.current = true;
       try {
         const fbUser = await authClient.signInWithEmail(email, password);
-        return await syncUserSession(fbUser, { force: true });
+        return await syncAfterFirebaseAuth(fbUser);
       } catch (err) {
         const message = err instanceof ApiError ? err.message : mapFirebaseError(err);
         setAuthError(message);
@@ -200,7 +290,7 @@ export function AuthProvider({
         suppressListenerSyncRef.current = false;
       }
     },
-    [authClient, syncUserSession],
+    [authClient, syncAfterFirebaseAuth],
   );
 
   const signupWithEmail = useCallback(
@@ -219,8 +309,7 @@ export function AuthProvider({
       suppressListenerSyncRef.current = true;
       try {
         const fbUser = await authClient.signUpWithEmail(email, password, fullName);
-        await authClient.getIdToken(true);
-        return await syncUserSession(fbUser, { force: true, ageConfirmed });
+        return await syncAfterFirebaseAuth(fbUser, { ageConfirmed, refreshToken: true });
       } catch (err) {
         const message = err instanceof ApiError ? err.message : mapFirebaseError(err);
         setAuthError(message);
@@ -229,7 +318,7 @@ export function AuthProvider({
         suppressListenerSyncRef.current = false;
       }
     },
-    [authClient, syncUserSession],
+    [authClient, syncAfterFirebaseAuth],
   );
 
   const loginWithGoogle = useCallback(
@@ -238,10 +327,7 @@ export function AuthProvider({
       suppressListenerSyncRef.current = true;
       try {
         const fbUser = await authClient.signInWithGoogle();
-        return await syncUserSession(fbUser, {
-          force: true,
-          ageConfirmed: options?.ageConfirmed,
-        });
+        return await syncAfterFirebaseAuth(fbUser, { ageConfirmed: options?.ageConfirmed });
       } catch (err) {
         const message = err instanceof ApiError ? err.message : mapFirebaseError(err);
         setAuthError(message);
@@ -250,7 +336,7 @@ export function AuthProvider({
         suppressListenerSyncRef.current = false;
       }
     },
-    [authClient, syncUserSession],
+    [authClient, syncAfterFirebaseAuth],
   );
 
   const logout = useCallback(async () => {
@@ -325,11 +411,13 @@ export function AuthProvider({
   }, []);
 
   const clearAuthError = useCallback(() => setAuthError(null), []);
+  const clearRedirectSuppression = useCallback(() => setSuppressRedirectState(false), []);
 
   const value = useMemo<AuthContextValue>(
     () => ({
       status,
       suppressRedirectState,
+      clearRedirectSuppression,
       api,
       firebaseUser,
       account,
@@ -351,6 +439,7 @@ export function AuthProvider({
       applyProfileUpdate,
       authError,
       clearAuthError,
+      clearRedirectSuppression,
       deleteAccount,
       firebaseUser,
       loginWithEmail,

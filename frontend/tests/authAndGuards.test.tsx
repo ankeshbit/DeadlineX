@@ -539,4 +539,194 @@ describe("Authentication pages and RouteGuards", () => {
       resolvePostAuthDestination({ onboarding_completed: true, role: "admin" }, "/admin/audit-logs"),
     ).toBe("/admin/audit-logs");
   });
+
+  it("clears stale authError when navigating from /login to /signup", async () => {
+    const authClient: AuthClient = {
+      ...createStubAuthClient(null),
+      signInWithEmail: vi.fn(async () => {
+        throw new Error("Invalid email or password.");
+      }),
+    };
+
+    renderWithAuth({
+      initialEntries: ["/login"],
+      authClient,
+    });
+
+    fireEvent.change(screen.getByLabelText(/Email address/i), {
+      target: { value: "wrong@college.edu.in" },
+    });
+    fireEvent.change(screen.getByLabelText(/Password/i, { selector: "input" }), {
+      target: { value: "WrongPass123!" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Log in" }));
+
+    expect(await screen.findByText("Invalid email or password.")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("link", { name: "Create an account" }));
+    expect(
+      await screen.findByRole("heading", { name: "Create your DeadlineX account" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Invalid email or password.")).not.toBeInTheDocument();
+  });
+
+  it("rolls back Firebase sign-in cleanly when backend /v1/auth/sync fails", async () => {
+    const fbUser: AuthSessionUser = {
+      uid: "fb-sync-fail",
+      email: "fail@college.edu.in",
+      displayName: "Fail User",
+      emailVerified: false,
+    };
+    const authClient: AuthClient = {
+      ...createStubAuthClient(null),
+      signUpWithEmail: vi.fn(async () => fbUser),
+      getIdToken: vi.fn(async () => "tok-sync-fail"),
+      signOut: vi.fn(async () => {}),
+    };
+    const fetchMock = vi.fn(async () =>
+      new Response(JSON.stringify({ detail: "Service unavailable" }), {
+        status: 503,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+
+    renderWithAuth({
+      initialEntries: ["/signup"],
+      authClient,
+      fetchFn: fetchMock as unknown as typeof fetch,
+    });
+
+    fireEvent.change(screen.getByLabelText(/Full name/i), { target: { value: "Fail User" } });
+    fireEvent.change(screen.getByLabelText(/Email address/i), {
+      target: { value: "fail@college.edu.in" },
+    });
+    fireEvent.change(screen.getByLabelText(/^Password/i), { target: { value: "Strong123!" } });
+    fireEvent.change(screen.getByLabelText(/Confirm password/i), {
+      target: { value: "Strong123!" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Create account" }));
+
+    await waitFor(() => {
+      expect(authClient.signOut).toHaveBeenCalledTimes(1);
+    });
+    expect(
+      screen.getByRole("heading", { name: "Create your DeadlineX account" }),
+    ).toBeInTheDocument();
+  });
+
+  it("auto-reloads externally verified Firebase users during session restore", async () => {
+    const cachedUnverified: AuthSessionUser = {
+      uid: "fb-reverify",
+      email: "reverify@college.edu.in",
+      displayName: "Reverify User",
+      emailVerified: false,
+    };
+    const reloadedVerified: AuthSessionUser = {
+      ...cachedUnverified,
+      emailVerified: true,
+    };
+    const authClient: AuthClient = {
+      ...createStubAuthClient(cachedUnverified),
+      reloadCurrentUser: vi.fn(async () => reloadedVerified),
+      getIdToken: vi.fn(async () => "tok-reverify-fresh"),
+    };
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/v1/auth/sync")) {
+        return new Response(
+          JSON.stringify(makeAccount({ email_verified: true, onboarding_completed: false })),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          user_id: "00000000-0000-0000-0000-000000000010",
+          full_name: "Reverify User",
+          college: null,
+          degree: null,
+          branch: null,
+          current_year: null,
+          graduation_year: null,
+          preferred_categories: [],
+          preferred_work_modes: [],
+          skills: [],
+          interests: [],
+          profile_version: 1,
+          onboarding_step: 0,
+          onboarding_completed: false,
+          onboarding_status: {
+            is_complete: false,
+            completed_required_fields: ["full_name"],
+            missing_required_fields: ["college", "degree", "branch", "current_year", "graduation_year"],
+            completion_percentage: 17,
+            onboarding_step: 0,
+            onboarding_completed_at: null,
+          },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    });
+
+    renderWithAuth({
+      initialEntries: ["/onboarding"],
+      authClient,
+      fetchFn: fetchMock as unknown as typeof fetch,
+    });
+
+    expect(await screen.findByRole("heading", { name: "Complete your profile" })).toBeInTheDocument();
+    expect(authClient.reloadCurrentUser).toHaveBeenCalledTimes(1);
+    expect(authClient.getIdToken).toHaveBeenCalledWith(true);
+  });
+
+  it("handles expired ResetPasswordPage code and /__/auth/action verifyEmail links", async () => {
+    const verifyResetSpy = vi
+      .spyOn(firebaseAuthClient, "verifyPasswordResetCode")
+      .mockRejectedValueOnce(new Error("This link has expired. Please request a new one."));
+
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <ThemeProvider>
+          <ToastProvider>
+            <AuthProvider authClient={createStubAuthClient(null)}>
+              <MemoryRouter initialEntries={["/reset-password?oobCode=expired-code"]}>
+                <AppRoutes />
+              </MemoryRouter>
+            </AuthProvider>
+          </ToastProvider>
+        </ThemeProvider>
+      </QueryClientProvider>,
+    );
+
+    expect(
+      await screen.findByText("This link has expired. Please request a new one."),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Update password" })).not.toBeInTheDocument();
+    verifyResetSpy.mockRestore();
+
+    const applySpy = vi
+      .spyOn(firebaseAuthClient, "applyActionCode")
+      .mockResolvedValueOnce(undefined);
+
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <ThemeProvider>
+          <ToastProvider>
+            <AuthProvider authClient={createStubAuthClient(null)}>
+              <MemoryRouter initialEntries={["/__/auth/action?mode=verifyEmail&oobCode=good-verify-code"]}>
+                <AppRoutes />
+              </MemoryRouter>
+            </AuthProvider>
+          </ToastProvider>
+        </ThemeProvider>
+      </QueryClientProvider>,
+    );
+
+    expect(
+      await screen.findByText(
+        "Your email address has been verified. You can now use all DeadlineX features.",
+      ),
+    ).toBeInTheDocument();
+    expect(applySpy).toHaveBeenCalledWith("good-verify-code");
+    applySpy.mockRestore();
+  });
 });

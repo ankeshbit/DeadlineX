@@ -21,6 +21,7 @@ from app.core.rate_limit import (
     _MAX_LOCAL_COUNTERS,
     _enforce_local_limit,
     reset_local_rate_limits,
+    warn_unconfigured_proxy_if_detected,
 )
 from app.core.security import (
     AppError,
@@ -49,6 +50,7 @@ from app.modules.sources.models import OpportunitySource, OpportunitySourceRun
 from app.modules.sources.repository import get_latest_runs_for_sources
 from app.modules.sources.schemas import SourceCreateIn
 from app.modules.users.models import User
+from app.modules.users.service import delete_my_account
 
 
 class _StubVerifier(TokenVerifier):
@@ -410,7 +412,7 @@ def test_rate_limits_429_headers_account_deletion_and_admin_isolation(
                 == 422
             )
 
-            # Partial failure (Firebase 502) preserves DB user + data so user can retry safely
+            # Partial failure (502) keeps status='deleted' so logins stay blocked & retry works
             fake_mgr.fail = True
             fail_del = client.request(
                 "DELETE",
@@ -420,17 +422,19 @@ def test_rate_limits_429_headers_account_deletion_and_admin_isolation(
             )
             assert fail_del.status_code == 502
             with session_scope(strict_settings) as db:
-                assert db.get(User, student_id) is not None
+                pending_user = db.get(User, student_id)
+                assert pending_user is not None
+                assert pending_user.status == "deleted"
 
-            # Retry succeeds -> 204, Firebase deleted, DB cascaded, PII-free audit log kept
-            fake_mgr.fail = False
-            ok_del = client.request(
-                "DELETE",
-                "/v1/me",
-                headers={"Authorization": f"Bearer {tok_student}"},
-                json={"confirm": "DELETE"},
+            assert (
+                client.get("/v1/me", headers={"Authorization": f"Bearer {tok_student}"}).status_code
+                == 401
             )
-            assert ok_del.status_code == 204
+
+            # Retry finishes Firebase deletion + DB hard-delete idempotently without duplicate audit
+            fake_mgr.fail = False
+            with session_scope(strict_settings) as db:
+                delete_my_account(db, user_id=student_id, account_manager=fake_mgr)
             assert fake_mgr.deleted_uids == [uid_student]
 
             assert (
@@ -446,14 +450,15 @@ def test_rate_limits_429_headers_account_deletion_and_admin_isolation(
                     )
                     is None
                 )
-                audit = db.scalar(
+                audits = db.scalars(
                     select(AuditLog).where(
                         AuditLog.entity_type == "user",
                         AuditLog.entity_id == student_id,
                         AuditLog.action == "account_deleted",
                     )
-                )
-                assert audit is not None
+                ).all()
+                assert len(audits) == 1
+                audit = audits[0]
                 assert audit.actor_user_id is None
                 assert audit.ip is None
                 assert audit.user_agent is None
@@ -561,4 +566,123 @@ def test_local_rate_limit_prunes_expired_and_caps_memory() -> None:
         assert "fresh:1" in _LOCAL_COUNTERS or "active:overflow" in _LOCAL_COUNTERS
         assert "active:overflow" in _LOCAL_COUNTERS
     finally:
+        reset_local_rate_limits()
+
+
+def test_account_deletion_db_commit_failure_after_firebase_has_no_orphan(
+    test_settings: Settings,
+) -> None:
+    suffix = uuid4().hex[:8]
+    uid = f"del-commit-fail-{suffix}"
+    user_id: UUID | None = None
+
+    class _RecordingManager:
+        def __init__(self) -> None:
+            self.calls: list[str] = []
+
+        def revoke_and_delete_user(self, *, firebase_uid: str) -> None:
+            self.calls.append(firebase_uid)
+
+    class _FakeVerifier:
+        def verify_id_token(
+            self, _token: str, *, check_revoked: bool = True
+        ) -> VerifiedFirebaseClaims:
+            assert check_revoked is True
+            return VerifiedFirebaseClaims(
+                uid=uid,
+                email=f"orphan-{suffix}@example.edu",
+                email_verified=True,
+                name="Orphan Check",
+            )
+
+    mgr = _RecordingManager()
+    try:
+        with session_scope(test_settings) as db:
+            user = User(firebase_uid=uid, email=f"orphan-{suffix}@example.edu", status="active")
+            db.add(user)
+            db.flush()
+            user_id = user.id
+
+        assert user_id is not None
+
+        with session_scope(test_settings) as db:
+            original_commit = db.commit
+            commit_count = 0
+
+            def _fail_second_commit() -> None:
+                nonlocal commit_count
+                commit_count += 1
+                if commit_count == 2:
+                    raise RuntimeError("simulated post-firebase commit failure")
+                original_commit()
+
+            with patch.object(db, "commit", side_effect=_fail_second_commit):
+                with pytest.raises(RuntimeError, match="simulated post-firebase commit failure"):
+                    delete_my_account(db, user_id=user_id, account_manager=mgr)
+
+        # Firebase deleted, status='deleted' committed so logins/API fail 401 -> no active orphan!
+        assert mgr.calls == [uid]
+        with session_scope(test_settings) as db:
+            persisted = db.get(User, user_id)
+            assert persisted is not None
+            assert persisted.status == "deleted"
+
+        app = create_app(test_settings)
+        app.dependency_overrides[get_token_verifier] = lambda: _FakeVerifier()
+        with TestClient(app) as client:
+            assert client.get("/v1/me", headers={"Authorization": "Bearer any"}).status_code == 401
+
+        # Idempotent retry finishes DB hard-delete without duplicating PII-free audit log
+        with session_scope(test_settings) as db:
+            delete_my_account(db, user_id=user_id, account_manager=mgr)
+
+        with session_scope(test_settings) as db:
+            assert db.get(User, user_id) is None
+            audits = db.scalars(
+                select(AuditLog).where(
+                    AuditLog.entity_type == "user",
+                    AuditLog.entity_id == user_id,
+                    AuditLog.action == "account_deleted",
+                )
+            ).all()
+            assert len(audits) == 1
+    finally:
+        if user_id is not None:
+            with session_scope(test_settings) as db:
+                db.execute(delete(AuditLog).where(AuditLog.entity_id == user_id))
+                db.execute(delete(User).where(User.id == user_id))
+
+
+def test_proxy_header_warning_triggered_in_staging_when_unset(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    import logging
+
+    from starlette.requests import Request as StarletteRequest
+
+    reset_local_rate_limits()
+    rate_logger = logging.getLogger("app.core.rate_limit")
+    rate_logger.addHandler(caplog.handler)
+    try:
+        staging_unset = Settings(
+            _env_file=None,
+            app_env="staging",
+            cors_origins="https://staging.deadlinex.in",
+            cursor_signing_secret="s" * 40,
+            firebase_auth_emulator_host=None,
+            forwarded_allow_ips=None,
+        )
+        scope = {
+            "type": "http",
+            "method": "GET",
+            "path": "/healthz",
+            "headers": [(b"x-forwarded-for", b"203.0.113.10")],
+        }
+        req = StarletteRequest(scope)
+        caplog.clear()
+        with caplog.at_level("WARNING", logger="app.core.rate_limit"):
+            warn_unconfigured_proxy_if_detected(req, staging_unset)
+        assert any("FORWARDED_ALLOW_IPS is unset" in r.message for r in caplog.records)
+    finally:
+        rate_logger.removeHandler(caplog.handler)
         reset_local_rate_limits()

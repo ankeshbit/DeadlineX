@@ -6,6 +6,7 @@ import csv
 import io
 import json
 import re
+from collections.abc import Sequence
 from datetime import datetime, timezone
 from typing import Any
 from urllib.parse import urlsplit
@@ -14,6 +15,7 @@ from uuid import UUID
 from bs4 import BeautifulSoup
 from fastapi import status
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.errors import AppError, NotFoundError
@@ -307,17 +309,12 @@ def _extract_dismissed_map(
     return out
 
 
-def _persist_evaluated_audit_row(
-    db: Session,
+def _assign_audit_fields(
+    row: OpportunityAudit,
     *,
-    existing_row: OpportunityAudit | None,
     ev_item: Any,
     now: datetime,
 ) -> OpportunityAudit:
-    row = existing_row
-    if row is None:
-        row = OpportunityAudit(opportunity_id=ev_item.opportunity_id)
-        db.add(row)
     prev_ev = dict(row.evidence or {})
     new_ev = dict(ev_item.evidence or {})
     if isinstance(prev_ev.get("dismissed_correction_details"), dict):
@@ -357,24 +354,73 @@ def _persist_evaluated_audit_row(
     return row
 
 
-def refresh_single_opportunity_audit_in_tx(db: Session, *, opportunity_id: UUID) -> None:
-    """Recompute the single target OpportunityAudit row inside the caller's open transaction."""
-    existing_target = db.scalar(
-        select(OpportunityAudit).where(OpportunityAudit.opportunity_id == opportunity_id)
+def _persist_evaluated_audit_row(
+    db: Session,
+    *,
+    existing_row: OpportunityAudit | None,
+    ev_item: Any,
+    now: datetime,
+) -> OpportunityAudit:
+    if existing_row is not None:
+        return _assign_audit_fields(existing_row, ev_item=ev_item, now=now)
+
+    row = _assign_audit_fields(
+        OpportunityAudit(opportunity_id=ev_item.opportunity_id),
+        ev_item=ev_item,
+        now=now,
     )
-    if existing_target is None:
-        return
+    try:
+        with db.begin_nested():
+            db.add(row)
+            db.flush()
+        return row
+    except IntegrityError:
+        concurrent_row = db.scalar(
+            select(OpportunityAudit)
+            .where(OpportunityAudit.opportunity_id == ev_item.opportunity_id)
+            .with_for_update()
+        )
+        if concurrent_row is None:
+            raise
+        return _assign_audit_fields(concurrent_row, ev_item=ev_item, now=now)
+
+
+def refresh_opportunities_audit_in_tx(
+    db: Session,
+    *,
+    opportunity_ids: Sequence[UUID],
+) -> int:
+    """Create or update target OpportunityAudit rows inside the caller's open transaction."""
+    target_ids = set(opportunity_ids)
+    if not target_ids:
+        return 0
 
     now = utcnow()
     opportunities = repository.list_all_opportunities_for_audit(db)
+    active_ids = {o.id for o in opportunities}
+    targets_in_catalog = target_ids & active_ids
+    if not targets_in_catalog:
+        return 0
+
     opp_ids = [o.id for o in opportunities]
     subs_by_opp = repository.load_submissions_for_opportunities(db, opportunity_ids=opp_ids)
-    existing_audits = {
+    locked_targets = {
         a.opportunity_id: a
         for a in db.scalars(
-            select(OpportunityAudit).where(OpportunityAudit.opportunity_id.in_(opp_ids))
+            select(OpportunityAudit)
+            .where(OpportunityAudit.opportunity_id.in_(targets_in_catalog))
+            .order_by(OpportunityAudit.opportunity_id)
+            .with_for_update()
         ).all()
     }
+    remaining_ids = [oid for oid in opp_ids if oid not in targets_in_catalog]
+    existing_audits: dict[UUID, OpportunityAudit] = dict(locked_targets)
+    if remaining_ids:
+        for audit_row in db.scalars(
+            select(OpportunityAudit).where(OpportunityAudit.opportunity_id.in_(remaining_ids))
+        ).all():
+            existing_audits[audit_row.opportunity_id] = audit_row
+
     url_checks = _build_cached_url_checks(opportunities, existing_audits)
     dismissed_map = _extract_dismissed_map(existing_audits)
     evaluated_list = evaluate_all_opportunities(
@@ -384,11 +430,23 @@ def refresh_single_opportunity_audit_in_tx(db: Session, *, opportunity_id: UUID)
         now=now,
         dismissed_proposals_by_opp=dismissed_map,
     )
+    persisted = 0
     for ev_item in evaluated_list:
-        if ev_item.opportunity_id == opportunity_id:
-            _persist_evaluated_audit_row(db, existing_row=existing_target, ev_item=ev_item, now=now)
-            db.flush()
-            break
+        if ev_item.opportunity_id in targets_in_catalog:
+            _persist_evaluated_audit_row(
+                db,
+                existing_row=locked_targets.get(ev_item.opportunity_id),
+                ev_item=ev_item,
+                now=now,
+            )
+            persisted += 1
+    db.flush()
+    return persisted
+
+
+def refresh_single_opportunity_audit_in_tx(db: Session, *, opportunity_id: UUID) -> None:
+    """Create or recompute the target OpportunityAudit row inside the caller's open transaction."""
+    refresh_opportunities_audit_in_tx(db, opportunity_ids=[opportunity_id])
 
 
 def run_opportunity_audit(
@@ -409,12 +467,19 @@ def run_opportunity_audit(
     opp_ids = [o.id for o in opportunities]
     subs_by_opp = repository.load_submissions_for_opportunities(db, opportunity_ids=opp_ids)
 
-    existing_audits = {
-        a.opportunity_id: a
-        for a in db.scalars(
-            select(OpportunityAudit).where(OpportunityAudit.opportunity_id.in_(opp_ids))
-        ).all()
-    }
+    existing_audits = (
+        {
+            a.opportunity_id: a
+            for a in db.scalars(
+                select(OpportunityAudit)
+                .where(OpportunityAudit.opportunity_id.in_(opp_ids))
+                .order_by(OpportunityAudit.opportunity_id)
+                .with_for_update()
+            ).all()
+        }
+        if opp_ids
+        else {}
+    )
     url_checks = _build_cached_url_checks(
         opportunities,
         existing_audits,

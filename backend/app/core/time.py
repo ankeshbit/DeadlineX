@@ -36,10 +36,12 @@ def compute_reminder_fire_at(
     """Compute UTC reminder fire_at per approved DEC-004 rules.
 
     - Date-only deadlines (deadline_has_time=False) with whole-day offsets
-      (offset_minutes % 1440 == 0, including 0) fire at 09:00 user-local time.
-    - Day-of reminders (offset_minutes == 0) fire at 09:00 user-local time on the
-      deadline's local date, falling back to deadline_at - 2h if the exact-time
-      deadline occurs at or before 09:00 user-local.
+      (offset_minutes % 1440 == 0, including 0) target 09:00 user-local time on
+      canonical_ist_date - days_before, clamped to at least 2h before deadline_at
+      so far-west timezones never fire after the IST end-of-day deadline.
+    - Day-of reminders (offset_minutes == 0) for exact-time deadlines fire at 09:00
+      user-local time on the deadline's local date, falling back to deadline_at - 2h
+      if the exact-time deadline occurs at or before 09:00 user-local.
     - All other exact-time / sub-day offsets fire at deadline_at - offset_minutes.
     """
     if deadline_at.tzinfo is None:
@@ -53,7 +55,9 @@ def compute_reminder_fire_at(
         canonical_date = deadline_utc.astimezone(IST_ZONE).date()
         target_date = canonical_date - timedelta(days=days_before)
         local_fire = datetime.combine(target_date, time(9, 0, 0), tzinfo=user_tz)
-        return local_fire.astimezone(UTC_ZONE)
+        fire_utc = local_fire.astimezone(UTC_ZONE)
+        fallback_utc = deadline_utc - timedelta(hours=2)
+        return min(fire_utc, fallback_utc)
 
     if offset_minutes == 0:
         local_deadline = deadline_utc.astimezone(user_tz)

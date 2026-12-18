@@ -16,6 +16,7 @@ from app.core.db import dispose_app_db_state, init_app_db_state
 from app.core.errors import _envelope_response, register_exception_handlers
 from app.core.health import router as health_router
 from app.core.logging import configure_logging, request_id_ctx
+from app.core.rate_limit import warn_unconfigured_proxy_if_detected
 from app.modules.admin.router import insights_router as admin_insights_router
 from app.modules.admin.router import router as admin_router
 from app.modules.applications.router import router as applications_router
@@ -64,15 +65,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     register_exception_handlers(application)
 
-    application.add_middleware(
-        CORSMiddleware,
-        allow_origins=resolved_settings.cors_origin_list,
-        allow_credentials=True,
-        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-        allow_headers=["Authorization", "Content-Type", "X-Request-ID"],
-        expose_headers=["Content-Disposition", "Retry-After", "X-Request-ID"],
-    )
-
     @application.middleware("http")
     async def request_context_middleware(
         request: Request,
@@ -96,6 +88,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return resp
 
         try:
+            warn_unconfigured_proxy_if_detected(request, resolved_settings)
             max_bytes = resolved_settings.max_request_body_bytes
             raw_content_length = request.headers.get("Content-Length")
             if raw_content_length is not None:
@@ -119,17 +112,30 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     )
 
             if request.method in ("POST", "PUT", "PATCH", "DELETE"):
-                body = await request.body()
-                if len(body) > max_bytes:
-                    return _attach_headers(
-                        _envelope_response(
-                            status.HTTP_413_CONTENT_TOO_LARGE,
-                            "payload_too_large",
-                            f"Request body exceeds maximum allowed size of {max_bytes} bytes",
+                chunks: list[bytes] = []
+                total_bytes = 0
+                async for chunk in request.stream():
+                    total_bytes += len(chunk)
+                    if total_bytes > max_bytes:
+                        return _attach_headers(
+                            _envelope_response(
+                                status.HTTP_413_CONTENT_TOO_LARGE,
+                                "payload_too_large",
+                                f"Request body exceeds maximum allowed size of {max_bytes} bytes",
+                            )
                         )
-                    )
+                    chunks.append(chunk)
+                request._body = b"".join(chunks)
 
-            response = await call_next(request)
+            try:
+                response = await call_next(request)
+            except Exception as exc:
+                logger.exception("Unhandled application error", exc_info=exc)
+                response = _envelope_response(
+                    status.HTTP_500_INTERNAL_SERVER_ERROR,
+                    "internal_error",
+                    "An unexpected internal error occurred",
+                )
         finally:
             duration_ms = round((time.perf_counter() - started_at) * 1000, 2)
             logger.info(
@@ -143,6 +149,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             request_id_ctx.reset(token)
 
         return _attach_headers(response)
+
+    # Register CORSMiddleware outermost (last added) so 400/413/500 responses receive CORS headers.
+    application.add_middleware(
+        CORSMiddleware,
+        allow_origins=resolved_settings.cors_origin_list,
+        allow_credentials=True,
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+        allow_headers=["Authorization", "Content-Type", "X-Request-ID"],
+        expose_headers=["Content-Disposition", "Retry-After", "X-Request-ID"],
+    )
 
     application.include_router(health_router)
     application.include_router(auth_router)

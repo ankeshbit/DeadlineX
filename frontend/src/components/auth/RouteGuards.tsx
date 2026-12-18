@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { ShieldAlert } from "lucide-react";
 import { Link, Navigate, Outlet, useLocation, type Location } from "react-router-dom";
 
@@ -38,9 +38,29 @@ export function resolvePostAuthDestination(
 }
 
 export function PublicOnlyRoute({ children }: { children?: ReactNode }) {
-  const { status, account } = useAuth();
+  const {
+    status,
+    account,
+    suppressRedirectState,
+    clearRedirectSuppression,
+    clearAuthError,
+  } = useAuth();
   const location = useLocation();
   const state = (location.state as RedirectState | null) ?? null;
+  const prevPathRef = useRef(location.pathname);
+
+  useEffect(() => {
+    if (prevPathRef.current !== location.pathname) {
+      prevPathRef.current = location.pathname;
+      clearAuthError();
+    }
+  }, [clearAuthError, location.pathname]);
+
+  useEffect(() => {
+    if (status === "unauthenticated" && suppressRedirectState) {
+      clearRedirectSuppression?.();
+    }
+  }, [clearRedirectSuppression, status, suppressRedirectState]);
 
   if (status === "loading") {
     return <PageLoader message="Checking your session..." />;

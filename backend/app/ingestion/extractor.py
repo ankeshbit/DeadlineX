@@ -192,7 +192,6 @@ def parse_deadline_text(raw_text: str | None) -> ParsedDeadline:
 
     # Explicit MMM DD, YYYY HH:MM AM/PM <TZ> (e.g. 'Dec 13, 2026 11:59 PM IST')
     tz_time_match = _MONTH_DAY_YEAR_TIME_TZ_RE.search(cleaned)
-    tz_time_match = _MONTH_DAY_YEAR_TIME_TZ_RE.search(cleaned)
     if tz_time_match:
         month_num = _MONTH_MAP.get(tz_time_match.group(1).lower())
         tz_obj = _TZ_OFFSETS.get(tz_time_match.group(7).upper())
@@ -367,7 +366,23 @@ def extract_eligibility_rules(text_blob: str | None) -> dict[str, Any]:
     if grad_years:
         rules["graduation_years"] = grad_years
 
-    study_years = sorted({int(m.group(1)) for m in _YEAR_OF_STUDY_RE.finditer(text_blob)})
+    study_years: list[int] = []
+    for m in _YEAR_OF_STUDY_RE.finditer(text_blob):
+        window_after = text_blob[m.end() : min(len(text_blob), m.end() + 45)].lower()
+        window_before = text_blob[max(0, m.start() - 35) : m.start()].lower()
+        # Skip negated year restrictions such as "2nd year or above are not eligible"
+        if re.search(
+            r"\b(?:are\s+not|is\s+not|not\s+eligible|cannot\s+apply|ineligible)\b",
+            window_after,
+        ) or re.search(
+            r"\b(?:not\s+open\s+to|except|excluding|other\s+than)\b",
+            window_before,
+        ):
+            continue
+        yr = int(m.group(1))
+        if yr not in study_years:
+            study_years.append(yr)
+    study_years.sort()
     if study_years:
         rules["current_years"] = study_years
 
@@ -416,19 +431,24 @@ def extract_opportunity_fields(
     if compensation_text is None and description:
         comp_match = _COMPENSATION_SNIPPET_RE.search(description)
         if comp_match:
-            preceding = description[max(0, comp_match.start() - 35) : comp_match.start()].lower()
-            is_fee_context = any(
-                fee_kw in preceding
-                for fee_kw in (
+            preceding = description[max(0, comp_match.start() - 60) : comp_match.start()].lower()
+            is_non_comp_context = any(
+                kw in preceding
+                for kw in (
                     "registration fee",
                     "entry fee",
                     "participation fee",
                     "application fee",
+                    "family income",
+                    "annual income",
+                    "gross income",
+                    "income limit",
+                    "income should",
                 )
             )
             candidate_comp = clean_plain_text(comp_match.group(0), max_length=120)
             if (
-                not is_fee_context
+                not is_non_comp_context
                 and candidate_comp
                 and any(ch.isdigit() for ch in candidate_comp)
                 and len(candidate_comp) >= 4

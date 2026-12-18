@@ -15,7 +15,7 @@ from app.core.db import session_scope
 from app.core.security import get_current_user
 from app.db.real_sources import CURATED_REAL_SOURCES, bootstrap_real_sources
 from app.db.seed import seed_catalog
-from app.ingestion.connectors.base import get_connector
+from app.ingestion.connectors.base import RawEntry, get_connector
 from app.ingestion.deduplicator import detect_duplicate_opportunity, locations_compatible
 from app.ingestion.extractor import (
     extract_eligibility_rules,
@@ -699,3 +699,23 @@ def test_bootstrap_real_sources_includes_india_categories_idempotently(
         if to_remove:
             with session_scope(test_settings) as db:
                 db.execute(delete(OpportunitySource).where(OpportunitySource.name.in_(to_remove)))
+
+
+def test_extractor_skips_negated_study_years_and_family_income_caps() -> None:
+    entry = RawEntry(
+        external_id="ffe-wsp-guard",
+        source_url="https://ffe.org/ffe-wsp-scholarship-program/",
+        title="FFE WSP Scholarship Program",
+        raw_payload="{}",
+        category="scholarships",
+        organization="Foundation For Excellence (FFE)",
+        description=(
+            "Students pursuing B.E./B.Tech courses are eligible. Only 1st year applicants are "
+            "eligible; applicants already in their 2nd year or above are not eligible. "
+            "Combined gross annual family income should be INR 4,00,000 or less."
+        ),
+        application_url="https://ffe.org/ffe-wsp-scholarship-program/",
+    )
+    extracted = extract_opportunity_fields(entry, default_category_slug="scholarships")
+    assert extracted.compensation_text is None
+    assert extracted.eligibility.get("current_years") == [1]
